@@ -283,23 +283,26 @@ def seed(conn, seed_value: int = 42, patients: int = 420) -> dict:
             if fin == "finalizado" and rnd.random() < 0.35:  # la valoración se convierte en un plan
                 plan_idx = rnd.choice([REHAB, CIRUGIA])
                 _, _, ses, inter, _ = PERFILES["rehabilitacion" if plan_idx == REHAB else "implantes"]
+                n_ses = rnd.randint(*ses)
                 tid = conn.execute(
-                    "insert into tratamiento(paciente_id, profesional_id, tipo, estado, generado_en) values "
-                    "(%s,%s,'tratamiento','activo',%s) returning id",
-                    (pid, pros[plan_idx], min(today, primera + timedelta(days=3)))).fetchone()["id"]
+                    "insert into tratamiento(paciente_id, profesional_id, tipo, sesiones_previstas, estado, generado_en) values "
+                    "(%s,%s,'tratamiento',%s,'activo',%s) returning id",
+                    (pid, pros[plan_idx], n_ses, min(today, primera + timedelta(days=3)))).fetchone()["id"]
                 ultima = conn.execute("select max(dia) d from cita where paciente_id=%s", (pid,)).fetchone()["d"]
                 fin = recorrido(pid, plan_idx, tid, ultima + timedelta(days=rnd.randint(5, 15)),
-                                rnd.randint(*ses), inter, True)
+                                n_ses, inter, True)
                 _cerrar_tratamiento(conn, rnd, tid, fin, today)
             continue
 
         tid = None
+        n_ses = rnd.randint(*sesiones)
         if plan:
             tid = conn.execute(
-                "insert into tratamiento(paciente_id, profesional_id, tipo, estado, generado_en) values (%s,%s,%s,'activo',%s) "
-                "returning id", (pid, pros[pro_idx], "tratamiento", min(creado.date() + timedelta(days=7), primera))
+                "insert into tratamiento(paciente_id, profesional_id, tipo, sesiones_previstas, estado, generado_en) "
+                "values (%s,%s,%s,%s,'activo',%s) returning id",
+                (pid, pros[pro_idx], "tratamiento", n_ses, min(creado.date() + timedelta(days=7), primera))
             ).fetchone()["id"]
-        fin = recorrido(pid, pro_idx, tid, primera, rnd.randint(*sesiones), intervalo, plan)
+        fin = recorrido(pid, pro_idx, tid, primera, n_ses, intervalo, plan)
         if tid:
             _cerrar_tratamiento(conn, rnd, tid, fin, today)
 

@@ -19,3 +19,5 @@ exportaciones/
 respaldos/
 # Estado local de la CLI de Supabase (referencia del proyecto y URL del pooler)
 supabase/.temp/
+# Contexto y notas locales de entrevistas con la clínica: no se versionan
+docs/local/

@@ -80,7 +80,7 @@ def send(conn, patient_id: int, key: str, data: dict | None = None, *, direct: b
     data = {"nombre": _primer(p["nombres"]), "direccion": config.get(conn, "direccion"), **(data or {})}
     text, tipo, opts = render(conn, key, data, options)
     estado, momento = "entregado", now
-    if not direct and not p["acepta_mensajes"]:
+    if not direct and (not p["acepta_mensajes"] or not p["activo"]):
         estado = "omitido"
     elif not direct and not window_open(conn, now):
         estado, momento = "diferido", next_opening(conn, now)

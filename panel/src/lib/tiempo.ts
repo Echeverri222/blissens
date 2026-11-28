@@ -78,3 +78,42 @@ export const hhmm = (min: number): string => `${String(Math.floor(min / 60)).pad
 /** Hora del sistema (la que entrega la sesión) avanzada con el reloj del navegador desde que se leyó. */
 export const ahoraSistema = (horaSistema: string, leidaEn: number, ahora: number = Date.now()): Date =>
   new Date(Date.parse(horaSistema) + (ahora - leidaEn));
+
+/** Formatea el tiempo restante (o atraso) hasta la siguiente etapa de un tratamiento o seguimiento. */
+export function formatearFaltante(
+  faltanHoras?: number | null,
+  faltanDias?: number | null,
+  atrasadoDias?: number | null,
+): string | null {
+  if (atrasadoDias != null && atrasadoDias > 0) {
+    return atrasadoDias === 1 ? "Hace 1 día" : `Hace ${atrasadoDias} días`;
+  }
+  if (faltanHoras != null) {
+    if (faltanHoras < 0) {
+      const dias = Math.max(1, Math.round(Math.abs(faltanHoras) / 24));
+      return dias === 1 ? "Hace 1 día" : `Hace ${dias} días`;
+    }
+    if (faltanHoras < 1) return "En menos de 1 h";
+    if (faltanHoras < 24) {
+      const horas = Math.round(faltanHoras);
+      return horas >= 24 ? "En 1 día" : `En ${horas} h`;
+    }
+    if (faltanHoras < 24 * 7) {
+      const dias = Math.floor(faltanHoras / 24);
+      const horas = Math.round(faltanHoras % 24);
+      if (horas === 24) {
+        const d = dias + 1;
+        return d === 1 ? "En 1 día" : `En ${d} días`;
+      }
+      const etDias = dias === 1 ? "1 día" : `${dias} días`;
+      return horas > 0 ? `En ${etDias} y ${horas} h` : `En ${etDias}`;
+    }
+    const dias = Math.round(faltanHoras / 24);
+    return dias === 1 ? "En 1 día" : `En ${dias} días`;
+  }
+  if (faltanDias != null) {
+    if (faltanDias <= 0) return "Hoy";
+    return faltanDias === 1 ? "En 1 día" : `En ${faltanDias} días`;
+  }
+  return null;
+}

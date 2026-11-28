@@ -2285,6 +2285,227 @@
         }
       }
     },
+    "/api/v1/pacientes/directorio": {
+      "get": {
+        "tags": [
+          "Pacientes"
+        ],
+        "summary": "Directorio paginado de pacientes con segmentos, estado operativo y progreso",
+        "operationId": "directorio_api_v1_pacientes_directorio_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "name": "segmento",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "todos",
+                "alto_valor",
+                "internacional",
+                "deportista",
+                "regular"
+              ],
+              "type": "string",
+              "default": "todos",
+              "title": "Segmento"
+            }
+          },
+          {
+            "name": "estado",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "todos",
+                "con_cita_proxima",
+                "en_seguimiento",
+                "en_riesgo",
+                "tratamiento_activo",
+                "finalizado",
+                "sin_tratamiento",
+                "dados_de_baja"
+              ],
+              "type": "string",
+              "default": "todos",
+              "title": "Estado"
+            }
+          },
+          {
+            "name": "profesional_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Profesional Id"
+            }
+          },
+          {
+            "name": "orden",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "prioridad",
+                "nombre",
+                "dias_sin_cita",
+                "proxima_cita"
+              ],
+              "type": "string",
+              "default": "prioridad",
+              "title": "Orden"
+            }
+          },
+          {
+            "name": "vista",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "activos",
+                "bajas"
+              ],
+              "type": "string",
+              "default": "activos",
+              "title": "Vista"
+            }
+          },
+          {
+            "name": "subtipo_baja",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "todos",
+                "sistema",
+                "mensajes"
+              ],
+              "type": "string",
+              "default": "todos",
+              "title": "Subtipo Baja"
+            }
+          },
+          {
+            "name": "pagina",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Pagina"
+            }
+          },
+          {
+            "name": "por_pagina",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Por Pagina"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectorioPacientesOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o sesión vencida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "El rol no tiene permiso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe, o es de otro profesional",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto con el estado actual",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Datos inválidos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Inicio de sesión bloqueado por intentos fallidos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pacientes/{paciente_id}/correo": {
       "put": {
         "tags": [
@@ -2423,6 +2644,395 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SegmentosOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o sesión vencida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "El rol no tiene permiso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe, o es de otro profesional",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto con el estado actual",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Datos inválidos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Inicio de sesión bloqueado por intentos fallidos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pacientes/{paciente_id}/tratamientos": {
+      "post": {
+        "tags": [
+          "Pacientes"
+        ],
+        "summary": "Crear un plan de tratamiento para un paciente",
+        "operationId": "crear_tratamiento_api_v1_pacientes__paciente_id__tratamientos_post",
+        "parameters": [
+          {
+            "name": "paciente_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Paciente Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NuevoTratamiento"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TratamientoActualizadoOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o sesión vencida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "El rol no tiene permiso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe, o es de otro profesional",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto con el estado actual",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Datos inválidos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Inicio de sesión bloqueado por intentos fallidos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tratamientos/{tratamiento_id}": {
+      "put": {
+        "tags": [
+          "Pacientes"
+        ],
+        "summary": "Actualizar sesiones previstas o estado de un tratamiento",
+        "operationId": "editar_tratamiento_api_v1_tratamientos__tratamiento_id__put",
+        "parameters": [
+          {
+            "name": "tratamiento_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Tratamiento Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActualizarTratamiento"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TratamientoActualizadoOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o sesión vencida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "El rol no tiene permiso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe, o es de otro profesional",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto con el estado actual",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Datos inválidos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Inicio de sesión bloqueado por intentos fallidos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pacientes/{paciente_id}/baja": {
+      "post": {
+        "tags": [
+          "Pacientes"
+        ],
+        "summary": "Dar de baja lógica a un paciente del sistema",
+        "description": "Saca al paciente de agendas de seguimiento, reasignación de cupos y envíos automáticos sin borrar su historial.",
+        "operationId": "dar_de_baja_paciente_api_v1_pacientes__paciente_id__baja_post",
+        "parameters": [
+          {
+            "name": "paciente_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Paciente Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstadoActivoPacienteOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sin sesión o sesión vencida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "El rol no tiene permiso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe, o es de otro profesional",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto con el estado actual",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Datos inválidos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Inicio de sesión bloqueado por intentos fallidos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pacientes/{paciente_id}/reactivar": {
+      "post": {
+        "tags": [
+          "Pacientes"
+        ],
+        "summary": "Reactivar un paciente dado de baja del sistema",
+        "operationId": "reactivar_paciente_api_v1_pacientes__paciente_id__reactivar_post",
+        "parameters": [
+          {
+            "name": "paciente_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Paciente Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstadoActivoPacienteOut"
                 }
               }
             }
@@ -8257,6 +8867,42 @@
   },
   "components": {
     "schemas": {
+      "ActualizarTratamiento": {
+        "properties": {
+          "sesiones_previstas": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 200.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sesiones Previstas"
+          },
+          "estado": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "activo",
+                  "finalizado",
+                  "abandonado"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estado"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ActualizarTratamiento"
+      },
       "AgendaOut": {
         "properties": {
           "desde": {
@@ -9213,6 +9859,38 @@
             },
             "type": "array",
             "title": "Intentos"
+          },
+          "proxima_tarea_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxima Tarea En"
+          },
+          "faltan_horas": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Faltan Horas"
+          },
+          "etapa_actual": {
+            "type": "integer",
+            "title": "Etapa Actual",
+            "default": 0
+          },
+          "total_etapas": {
+            "type": "integer",
+            "title": "Total Etapas",
+            "default": 0
           }
         },
         "type": "object",
@@ -9979,6 +10657,46 @@
         ],
         "title": "Desenlace"
       },
+      "DirectorioPacientesOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PacienteDirectorioOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "pagina": {
+            "type": "integer",
+            "title": "Pagina"
+          },
+          "por_pagina": {
+            "type": "integer",
+            "title": "Por Pagina"
+          },
+          "total_paginas": {
+            "type": "integer",
+            "title": "Total Paginas"
+          },
+          "resumen": {
+            "$ref": "#/components/schemas/ResumenDirectorioOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "pagina",
+          "por_pagina",
+          "total_paginas",
+          "resumen"
+        ],
+        "title": "DirectorioPacientesOut"
+      },
       "ElegirNegocio": {
         "properties": {
           "negocio_id": {
@@ -10206,6 +10924,30 @@
         ],
         "title": "EspaciosOut"
       },
+      "EstadoActivoPacienteOut": {
+        "properties": {
+          "activo": {
+            "type": "boolean",
+            "title": "Activo"
+          },
+          "baja_sistema_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baja Sistema En"
+          }
+        },
+        "type": "object",
+        "required": [
+          "activo"
+        ],
+        "title": "EstadoActivoPacienteOut"
+      },
       "FaltasRepetidasOut": {
         "properties": {
           "paciente_id": {
@@ -10328,6 +11070,13 @@
           "familia": {
             "$ref": "#/components/schemas/FamiliaOut"
           },
+          "tratamientos": {
+            "items": {
+              "$ref": "#/components/schemas/TratamientoFichaOut"
+            },
+            "type": "array",
+            "title": "Tratamientos"
+          },
           "citas": {
             "items": {
               "$ref": "#/components/schemas/CitaFicha"
@@ -10418,6 +11167,22 @@
           "acepta_mensajes": {
             "type": "boolean",
             "title": "Acepta Mensajes"
+          },
+          "activo": {
+            "type": "boolean",
+            "title": "Activo",
+            "default": true
+          },
+          "baja_sistema_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baja Sistema En"
           },
           "internacional": {
             "type": "boolean",
@@ -11055,24 +11820,41 @@
         "properties": {
           "nombres": {
             "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
             "title": "Nombres"
           },
           "apellidos": {
             "type": "string",
+            "maxLength": 120,
             "title": "Apellidos",
             "default": ""
           },
           "documento": {
             "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
             "title": "Documento"
           },
           "celular": {
             "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
             "title": "Celular"
           },
           "consentimiento": {
             "type": "boolean",
             "title": "Consentimiento"
+          },
+          "internacional": {
+            "type": "boolean",
+            "title": "Internacional",
+            "default": false
+          },
+          "deportista": {
+            "type": "boolean",
+            "title": "Deportista",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -11084,6 +11866,42 @@
           "consentimiento"
         ],
         "title": "NuevoPaciente"
+      },
+      "NuevoTratamiento": {
+        "properties": {
+          "profesional_id": {
+            "type": "integer",
+            "title": "Profesional Id"
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "diagnostico",
+              "tratamiento"
+            ],
+            "title": "Tipo",
+            "default": "tratamiento"
+          },
+          "sesiones_previstas": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 200.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sesiones Previstas"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "profesional_id"
+        ],
+        "title": "NuevoTratamiento"
       },
       "NuevoUsuario": {
         "properties": {
@@ -11157,6 +11975,147 @@
         ],
         "title": "PacienteCreado"
       },
+      "PacienteDirectorioOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "nombres": {
+            "type": "string",
+            "title": "Nombres"
+          },
+          "apellidos": {
+            "type": "string",
+            "title": "Apellidos"
+          },
+          "documento": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Documento"
+          },
+          "celular": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Celular"
+          },
+          "acepta_mensajes": {
+            "type": "boolean",
+            "title": "Acepta Mensajes"
+          },
+          "activo": {
+            "type": "boolean",
+            "title": "Activo",
+            "default": true
+          },
+          "baja_sistema_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baja Sistema En"
+          },
+          "internacional": {
+            "type": "boolean",
+            "title": "Internacional"
+          },
+          "deportista": {
+            "type": "boolean",
+            "title": "Deportista"
+          },
+          "segmento": {
+            "type": "string",
+            "enum": [
+              "ambos",
+              "internacional",
+              "deportista",
+              "regular"
+            ],
+            "title": "Segmento"
+          },
+          "responsable": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResponsableMinimoOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "estado_operativo": {
+            "type": "string",
+            "enum": [
+              "con_cita",
+              "en_seguimiento",
+              "en_riesgo",
+              "al_dia",
+              "finalizado",
+              "sin_plan",
+              "baja"
+            ],
+            "title": "Estado Operativo"
+          },
+          "cambios_fecha": {
+            "type": "integer",
+            "title": "Cambios Fecha"
+          },
+          "tratamiento": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TratamientoResumenOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "siguiente_etapa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiguienteEtapaOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "nombres",
+          "apellidos",
+          "documento",
+          "celular",
+          "acepta_mensajes",
+          "internacional",
+          "deportista",
+          "segmento",
+          "responsable",
+          "estado_operativo",
+          "cambios_fecha",
+          "tratamiento",
+          "siguiente_etapa"
+        ],
+        "title": "PacienteDirectorioOut"
+      },
       "PacienteMinimo": {
         "properties": {
           "id": {
@@ -11222,6 +12181,16 @@
               }
             ],
             "title": "Celular"
+          },
+          "internacional": {
+            "type": "boolean",
+            "title": "Internacional",
+            "default": false
+          },
+          "deportista": {
+            "type": "boolean",
+            "title": "Deportista",
+            "default": false
           }
         },
         "type": "object",
@@ -11472,6 +12441,24 @@
           "embudo"
         ],
         "title": "RecordatoriosOut"
+      },
+      "ResponsableMinimoOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "nombre"
+        ],
+        "title": "ResponsableMinimoOut"
       },
       "ResponsableOut": {
         "properties": {
@@ -11746,6 +12733,69 @@
           "por_cerrar"
         ],
         "title": "ResumenDiaOut"
+      },
+      "ResumenDirectorioOut": {
+        "properties": {
+          "todos": {
+            "type": "integer",
+            "title": "Todos"
+          },
+          "alto_valor": {
+            "type": "integer",
+            "title": "Alto Valor"
+          },
+          "internacionales": {
+            "type": "integer",
+            "title": "Internacionales"
+          },
+          "deportistas": {
+            "type": "integer",
+            "title": "Deportistas"
+          },
+          "regulares": {
+            "type": "integer",
+            "title": "Regulares"
+          },
+          "en_riesgo": {
+            "type": "integer",
+            "title": "En Riesgo"
+          },
+          "en_seguimiento": {
+            "type": "integer",
+            "title": "En Seguimiento"
+          },
+          "con_cita_proxima": {
+            "type": "integer",
+            "title": "Con Cita Proxima"
+          },
+          "dados_de_baja": {
+            "type": "integer",
+            "title": "Dados De Baja"
+          },
+          "bajas_sistema": {
+            "type": "integer",
+            "title": "Bajas Sistema",
+            "default": 0
+          },
+          "total_bajas": {
+            "type": "integer",
+            "title": "Total Bajas",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "todos",
+          "alto_valor",
+          "internacionales",
+          "deportistas",
+          "regulares",
+          "en_riesgo",
+          "en_seguimiento",
+          "con_cita_proxima",
+          "dados_de_baja"
+        ],
+        "title": "ResumenDirectorioOut"
       },
       "ResumenOut": {
         "properties": {
@@ -12364,6 +13414,109 @@
         ],
         "title": "SesionOut"
       },
+      "SiguienteEtapaOut": {
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "caso_abierto",
+              "escalado",
+              "proxima_cita",
+              "en_riesgo",
+              "proximo_seguimiento",
+              "finalizado"
+            ],
+            "title": "Tipo"
+          },
+          "etiqueta": {
+            "type": "string",
+            "title": "Etiqueta"
+          },
+          "fecha_objetivo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fecha Objetivo"
+          },
+          "faltan_horas": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Faltan Horas"
+          },
+          "faltan_dias": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Faltan Dias"
+          },
+          "atrasado_dias": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atrasado Dias"
+          },
+          "etapa_actual": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Etapa Actual"
+          },
+          "total_etapas": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Etapas"
+          },
+          "caso_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caso Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tipo",
+          "etiqueta"
+        ],
+        "title": "SiguienteEtapaOut"
+      },
       "SinDesenlaceOut": {
         "properties": {
           "cita_id": {
@@ -12652,6 +13805,323 @@
           "pares"
         ],
         "title": "TiempoServicio"
+      },
+      "TratamientoActualizadoOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "paciente_id": {
+            "type": "integer",
+            "title": "Paciente Id"
+          },
+          "profesional_id": {
+            "type": "integer",
+            "title": "Profesional Id"
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "diagnostico",
+              "tratamiento"
+            ],
+            "title": "Tipo"
+          },
+          "sesiones_previstas": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sesiones Previstas"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "activo",
+              "finalizado",
+              "abandonado"
+            ],
+            "title": "Estado"
+          },
+          "generado_en": {
+            "type": "string",
+            "format": "date",
+            "title": "Generado En"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "paciente_id",
+          "profesional_id",
+          "tipo",
+          "sesiones_previstas",
+          "estado",
+          "generado_en"
+        ],
+        "title": "TratamientoActualizadoOut"
+      },
+      "TratamientoFichaOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "diagnostico",
+              "tratamiento"
+            ],
+            "title": "Tipo"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "profesional_id": {
+            "type": "integer",
+            "title": "Profesional Id"
+          },
+          "profesional": {
+            "type": "string",
+            "title": "Profesional"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "activo",
+              "finalizado",
+              "abandonado"
+            ],
+            "title": "Estado"
+          },
+          "sesiones_atendidas": {
+            "type": "integer",
+            "title": "Sesiones Atendidas"
+          },
+          "sesiones_previstas": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sesiones Previstas"
+          },
+          "porcentaje": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Porcentaje"
+          },
+          "ultima_cita": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ultima Cita"
+          },
+          "proxima_cita": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxima Cita"
+          },
+          "dias_sin_cita": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dias Sin Cita"
+          },
+          "generado_en": {
+            "type": "string",
+            "format": "date",
+            "title": "Generado En"
+          },
+          "citas_futuras": {
+            "type": "integer",
+            "title": "Citas Futuras"
+          },
+          "cancelaciones": {
+            "type": "integer",
+            "title": "Cancelaciones"
+          },
+          "inasistencias": {
+            "type": "integer",
+            "title": "Inasistencias"
+          },
+          "siguiente_etapa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiguienteEtapaOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "tipo",
+          "nombre",
+          "profesional_id",
+          "profesional",
+          "estado",
+          "sesiones_atendidas",
+          "sesiones_previstas",
+          "porcentaje",
+          "ultima_cita",
+          "proxima_cita",
+          "dias_sin_cita",
+          "generado_en",
+          "citas_futuras",
+          "cancelaciones",
+          "inasistencias"
+        ],
+        "title": "TratamientoFichaOut"
+      },
+      "TratamientoResumenOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "diagnostico",
+              "tratamiento"
+            ],
+            "title": "Tipo"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "profesional_id": {
+            "type": "integer",
+            "title": "Profesional Id"
+          },
+          "profesional": {
+            "type": "string",
+            "title": "Profesional"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "activo",
+              "finalizado",
+              "abandonado"
+            ],
+            "title": "Estado"
+          },
+          "sesiones_atendidas": {
+            "type": "integer",
+            "title": "Sesiones Atendidas"
+          },
+          "sesiones_previstas": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sesiones Previstas"
+          },
+          "porcentaje": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Porcentaje"
+          },
+          "ultima_cita": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ultima Cita"
+          },
+          "proxima_cita": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxima Cita"
+          },
+          "dias_sin_cita": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dias Sin Cita"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "tipo",
+          "nombre",
+          "profesional_id",
+          "profesional",
+          "estado",
+          "sesiones_atendidas",
+          "sesiones_previstas",
+          "porcentaje",
+          "ultima_cita",
+          "proxima_cita",
+          "dias_sin_cita"
+        ],
+        "title": "TratamientoResumenOut"
       },
       "UsuarioAdmin": {
         "properties": {

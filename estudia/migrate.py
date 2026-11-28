@@ -54,7 +54,7 @@ def _comprobar_huellas(conn, hechas: dict[str, str | None]) -> None:
     for f in archivos():
         if f.name not in hechas:
             continue
-        h = _huella(f.read_text())
+        h = _huella(f.read_text(encoding="utf-8"))
         if hechas[f.name] is None:  # base anterior al migrador nuevo: se adopta la huella actual
             conn.execute("update migracion set huella=%s where nombre=%s", (h, f.name))
             conn.commit()
@@ -104,7 +104,7 @@ def run(url: str | None = None, hasta: str | None = None) -> list[str]:
         for f in archivos():
             if f.name in hechas:
                 continue
-            texto = f.read_text()
+            texto = f.read_text(encoding="utf-8")
             _ejecutar(conn, texto, _marca(texto) == "sin-transaccion")
             conn.execute("insert into migracion(nombre, huella) values (%s,%s)", (f.name, _huella(texto)))
             conn.commit()
@@ -129,10 +129,10 @@ def bajar(url: str | None = None, cuantas: int = 1) -> list[str]:
         for nombre in sorted(hechas, reverse=True)[:cuantas]:
             f = por_nombre[nombre]
             rev = _reversa(f)
-            if _marca(f.read_text()) == "irreversible" or not rev.exists():
+            if _marca(f.read_text(encoding="utf-8")) == "irreversible" or not rev.exists():
                 raise SinReversa(f"La migración {nombre} no tiene reversa")
             conn.execute(f"set local lock_timeout = {ESPERA_BLOQUEOS_MS}")
-            conn.execute(rev.read_text())
+            conn.execute(rev.read_text(encoding="utf-8"))
             conn.execute("delete from migracion where nombre=%s", (nombre,))
             conn.commit()
             revertidas.append(nombre)
@@ -149,7 +149,7 @@ def estado(url: str | None = None) -> list[tuple[str, str]]:
         for f in archivos():
             if f.name not in hechas:
                 out.append((f.name, "pendiente"))
-            elif hechas[f.name] not in (None, _huella(f.read_text())):
+            elif hechas[f.name] not in (None, _huella(f.read_text(encoding="utf-8"))):
                 out.append((f.name, "MODIFICADA"))
             else:
                 out.append((f.name, "aplicada"))
@@ -170,7 +170,7 @@ def verificar(url: str | None = None) -> list[str]:
             problemas.append("Falta la extensión btree_gist")
         hechas = _preparar(conn)
         for f in archivos():
-            if f.name in hechas and hechas[f.name] not in (None, _huella(f.read_text())):
+            if f.name in hechas and hechas[f.name] not in (None, _huella(f.read_text(encoding="utf-8"))):
                 problemas.append(f"La migración {f.name} cambió después de aplicarse")
         for t in conn.execute("select table_name from information_schema.columns "
                               "where table_schema='public' and column_name='negocio_id' and table_name <> 'sesion'").fetchall():

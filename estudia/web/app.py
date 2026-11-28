@@ -24,6 +24,7 @@ from .. import (
     links,
     logs,
     messaging,
+    pacientes,
     privacidad,
     settings,
     tasks,
@@ -377,6 +378,9 @@ def identificar(request: Request, nombre: str | None = None, documento: str = Fo
         return limite()
     p = conn.execute("select * from paciente where documento=%s", (documento,)).fetchone()
     if p and p["celular"] == phone:
+        if not p["activo"]:
+            pacientes.reactivar(conn, p["id"], usuario_id=None)
+            privacidad.registrar(conn, None, "autoreactivar_paciente", p["id"], None, "POST /agendar/identificar")
         return ir(f"/p/{links.make_token(p['id'], conn=conn, celular=p['celular'])}")
     if p and not _fallo_de_documento_permitido(documento):
         return limite()

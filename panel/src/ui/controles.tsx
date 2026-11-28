@@ -1,10 +1,9 @@
 import { forwardRef, useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { X } from "lucide-react";
-import { Ban, CalendarClock, CircleCheck, CircleHelp, CheckCheck, Repeat, Star, UserX } from "lucide-react";
+import { AlertTriangle, Award, Ban, BellOff, CalendarClock, CircleCheck, CircleHelp, CheckCheck, Globe, Minus, PhoneCall, Repeat, Star, UserX, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ESTADOS } from "@/lib/estados";
-import type { Estado } from "@/api/tipos";
+import type { Estado, EstadoOperativo } from "@/api/tipos";
 
 type Variante = "primario" | "secundario" | "fantasma" | "peligro";
 const VARIANTES: Record<Variante, string> = {
@@ -82,6 +81,109 @@ export function AltoValor({ internacional, deportista, className }: { internacio
   return (
     <span title="Paciente de alto valor: sale primero en las bandejas" className={cn("inline-flex items-center gap-1 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-950", className)}>
       <Star className="size-3" aria-hidden />{texto}
+    </span>
+  );
+}
+
+/** Pills diferenciados por segmento de paciente: Internacional, Deportista, ambos o Regular. */
+export function EtiquetaSegmento({ internacional, deportista, mostrarRegular = false, className }: {
+  internacional?: boolean;
+  deportista?: boolean;
+  mostrarRegular?: boolean;
+  className?: string;
+}) {
+  if (!internacional && !deportista) {
+    if (!mostrarRegular) return null;
+    return (
+      <span className={cn("inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700", className)}>
+        Regular
+      </span>
+    );
+  }
+  return (
+    <span className={cn("inline-flex flex-wrap items-center gap-1.5", className)}>
+      {internacional && (
+        <span
+          title="Paciente de alto valor: Internacional"
+          className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-950"
+        >
+          <Globe className="size-3 shrink-0" aria-hidden />Internacional
+        </span>
+      )}
+      {deportista && (
+        <span
+          title="Paciente de alto valor: Deportista"
+          className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2 py-0.5 text-xs font-medium text-teal-950"
+        >
+          <Award className="size-3 shrink-0" aria-hidden />Deportista
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Barra de progreso accesible con cifras tabulares para planes de tratamiento. */
+export function BarraProgreso({ atendidas, previstas, porcentaje, compacto = false, etiqueta = "Progreso del tratamiento", className }: {
+  atendidas: number;
+  previstas: number | null;
+  porcentaje?: number | null;
+  compacto?: boolean;
+  etiqueta?: string;
+  className?: string;
+}) {
+  const pct = porcentaje != null
+    ? Math.max(0, Math.min(100, Math.round(porcentaje)))
+    : previstas && previstas > 0
+      ? Math.max(0, Math.min(100, Math.round((atendidas / previstas) * 100)))
+      : null;
+  const texto = previstas && previstas > 0
+    ? `${atendidas}/${previstas} · ${pct ?? 0}%`
+    : `${atendidas} ${atendidas === 1 ? "sesión" : "sesiones"}`;
+  const ancho = pct ?? (atendidas > 0 ? 100 : 0);
+
+  return (
+    <div className={cn("space-y-1", className)}>
+      <div className="flex items-center justify-between gap-2 text-xs text-tinta-suave tabular-nums">
+        <span className="font-medium text-tinta">{texto}</span>
+        {previstas && previstas > 0 && !compacto && (
+          <span>{atendidas === 1 ? "1 atendida" : `${atendidas} atendidas`} de {previstas}</span>
+        )}
+      </div>
+      <div
+        role="progressbar"
+        aria-label={etiqueta}
+        aria-valuemin={0}
+        aria-valuemax={previstas && previstas > 0 ? previstas : 100}
+        aria-valuenow={previstas && previstas > 0 ? Math.min(atendidas, previstas) : (pct ?? 0)}
+        aria-valuetext={previstas && previstas > 0 ? `${atendidas} de ${previstas} sesiones (${pct ?? 0}%)` : texto}
+        className={cn("w-full overflow-hidden rounded-full bg-zinc-200", compacto ? "h-1.5" : "h-2")}
+      >
+        <div
+          className={cn("h-full rounded-full transition-all", pct === 100 ? "bg-emerald-700" : "bg-marca")}
+          style={{ width: `${ancho}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+const ESTADOS_OPERATIVOS: Record<EstadoOperativo, { texto: string; clases: string; icono: typeof CalendarClock }> = {
+  con_cita: { texto: "Con cita", clases: "border-sky-200 bg-sky-50 text-sky-950", icono: CalendarClock },
+  en_seguimiento: { texto: "En seguimiento", clases: "border-amber-200 bg-amber-50 text-amber-950", icono: PhoneCall },
+  en_riesgo: { texto: "En riesgo", clases: "border-rose-200 bg-rose-50 text-rose-950", icono: AlertTriangle },
+  al_dia: { texto: "Al día", clases: "border-emerald-200 bg-emerald-50 text-emerald-950", icono: CircleCheck },
+  finalizado: { texto: "Finalizado", clases: "border-zinc-300 bg-zinc-100 text-zinc-800", icono: CheckCheck },
+  sin_plan: { texto: "Sin plan", clases: "border-zinc-200 bg-zinc-50 text-zinc-700", icono: Minus },
+  baja: { texto: "Sin mensajes", clases: "border-amber-200 bg-amber-50 text-amber-950", icono: BellOff },
+};
+
+/** Estado operativo del paciente dentro del directorio. */
+export function EtiquetaEstadoOperativo({ estado, className }: { estado: EstadoOperativo; className?: string }) {
+  const meta = ESTADOS_OPERATIVOS[estado];
+  const Icono = meta.icono;
+  return (
+    <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium", meta.clases, className)}>
+      <Icono className="size-3 shrink-0" aria-hidden />{meta.texto}
     </span>
   );
 }

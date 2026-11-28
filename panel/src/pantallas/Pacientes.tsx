@@ -1,31 +1,753 @@
-import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { BellOff } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { BellOff, ChevronLeft, ChevronRight, Clock, Mail, Phone, RotateCcw, Search, UserPlus, UserX, X } from "lucide-react";
 import { api, ApiError } from "@/api/cliente";
-import { CADA_MINUTO, useAccion, useAgenda } from "@/api/consultas";
-import type { FichaCompleta, Segmentos } from "@/api/tipos";
+import { CADA_MINUTO, useAccion, useAgenda, useProfesionales } from "@/api/consultas";
+import type {
+  EstadoDirectorioFiltro,
+  FichaCompleta,
+  FiltrosDirectorio,
+  OrdenDirectorio,
+  PacienteDirectorio,
+  ResumenDirectorio,
+  SegmentoFiltro,
+  Segmentos,
+  SubtipoBaja,
+  VistaDirectorio,
+} from "@/api/tipos";
 import { ESTADOS } from "@/lib/estados";
-import { fechaDe, fechaHora, fechaLarga, horaDe, sumarDias } from "@/lib/tiempo";
+import { fechaDe, fechaHora, fechaLarga, formatearFaltante, horaDe, sumarDias } from "@/lib/tiempo";
 import { cn } from "@/lib/utils";
 import { useSesion } from "@/sesion/Sesion";
-import { AltoValor, Casilla, Confirmar, EtiquetaEstado, Tarjeta } from "@/ui/controles";
-import { Aviso, Consulta, Vacio } from "@/ui/vistas";
-import { BuscarPaciente } from "./Agendar";
-import { useNavigate } from "react-router-dom";
+import {
+  BarraProgreso,
+  Boton,
+  Casilla,
+  Confirmar,
+  EtiquetaEstado,
+  EtiquetaEstadoOperativo,
+  EtiquetaSegmento,
+  Tarjeta,
+} from "@/ui/controles";
+import { Aviso, Consulta, ErrorVista, Vacio } from "@/ui/vistas";
+import { NuevoPacienteHoja } from "./pacientes/NuevoPacienteHoja";
+import { AccionesLlamadaSeguimiento, StepperSeguimiento, TratamientosPaciente } from "./pacientes/TratamientosPaciente";
+
+const SEGMENTOS_CHIPS: { valor: SegmentoFiltro; texto: string; campoResumen: keyof ResumenDirectorio }[] = [
+  { valor: "todos", texto: "Todos", campoResumen: "todos" },
+  { valor: "alto_valor", texto: "Alto valor", campoResumen: "alto_valor" },
+  { valor: "internacional", texto: "Internacional", campoResumen: "internacionales" },
+  { valor: "deportista", texto: "Deportista", campoResumen: "deportistas" },
+  { valor: "regular", texto: "Regular", campoResumen: "regulares" },
+];
+
+const SUBTIPOS_BAJA_CHIPS: { valor: SubtipoBaja; texto: string; campoResumen: keyof ResumenDirectorio }[] = [
+  { valor: "todos", texto: "Todos", campoResumen: "total_bajas" },
+  { valor: "sistema", texto: "Baja del sistema", campoResumen: "bajas_sistema" },
+  { valor: "mensajes", texto: "Sin mensajes automáticos", campoResumen: "dados_de_baja" },
+];
+
+const ORDEN_OPCIONES: { valor: OrdenDirectorio; texto: string }[] = [
+  { valor: "prioridad", texto: "Prioridad clínica" },
+  { valor: "nombre", texto: "Nombre (A–Z)" },
+  { valor: "dias_sin_cita", texto: "Días sin cita" },
+  { valor: "proxima_cita", texto: "Próxima cita" },
+];
+
+const POR_PAGINA_OPCIONES = [15, 25, 50] as const;
 
 export function Pacientes() {
   const nav = useNavigate();
+  const profs = useProfesionales();
+  // Privacidad estricta: búsqueda y filtros viven solo en memoria React (nunca en URL ni localStorage).
+  const [vista, setVista] = useState<VistaDirectorio>("activos");
+  const [texto, setTexto] = useState("");
+  const [qDebounced, setQDebounced] = useState("");
+  const [segmento, setSegmento] = useState<SegmentoFiltro>("todos");
+  const [estado, setEstado] = useState<EstadoDirectorioFiltro>("todos");
+  const [profesionalId, setProfesionalId] = useState<number | undefined>(undefined);
+  const [orden, setOrden] = useState<OrdenDirectorio>("prioridad");
+  const [subtipoBaja, setSubtipoBaja] = useState<SubtipoBaja>("todos");
+  const [pagina, setPagina] = useState(1);
+  const [porPagina, setPorPagina] = useState<number>(15);
+  const [hojaNuevo, setHojaNuevo] = useState(false);
+
+  useEffect(() => {
+    const limpio = texto.trim();
+    if (limpio === qDebounced) return;
+    const t = setTimeout(() => {
+      setQDebounced(limpio);
+      setPagina(1);
+    }, 250);
+    return () => clearTimeout(t);
+  }, [texto, qDebounced]);
+
+  const filtros: FiltrosDirectorio = vista === "activos"
+    ? {
+        vista: "activos",
+        q: qDebounced || undefined,
+        segmento,
+        estado,
+        profesional_id: profesionalId,
+        orden,
+        pagina,
+        por_pagina: porPagina,
+      }
+    : {
+        vista: "bajas",
+        subtipo_baja: subtipoBaja,
+        q: qDebounced || undefined,
+        pagina,
+        por_pagina: porPagina,
+      };
+
+  const dir = useQuery({
+    queryKey: ["pacientes", "directorio", filtros],
+    queryFn: () => api.pacientes.directorio(filtros),
+    placeholderData: keepPreviousData,
+    refetchInterval: CADA_MINUTO,
+  });
+
+  const mReactivar = useAccion((id: number) => api.pacientes.reactivar(id), { ok: "Paciente reactivado" });
+
+  const hayFiltros = vista === "activos"
+    ? Boolean(qDebounced || segmento !== "todos" || estado !== "todos" || profesionalId !== undefined || orden !== "prioridad")
+    : Boolean(qDebounced || subtipoBaja !== "todos");
+
+  const limpiarFiltros = () => {
+    setTexto("");
+    setQDebounced("");
+    if (vista === "activos") {
+      setSegmento("todos");
+      setEstado("todos");
+      setProfesionalId(undefined);
+      setOrden("prioridad");
+    } else {
+      setSubtipoBaja("todos");
+    }
+    setPagina(1);
+  };
+
+  const cambiarVista = (nuevaVista: VistaDirectorio) => {
+    if (nuevaVista === vista) return;
+    setVista(nuevaVista);
+    setPagina(1);
+  };
+
+  const buscarAhora = (e: FormEvent) => {
+    e.preventDefault();
+    setQDebounced(texto.trim());
+    setPagina(1);
+  };
+
+  const datos = dir.data;
+  const resumen = datos?.resumen;
+  const inicio = datos && datos.total > 0 ? (datos.pagina - 1) * datos.por_pagina + 1 : 0;
+  const fin = datos ? Math.min(datos.pagina * datos.por_pagina, datos.total) : 0;
+
   return (
-    <div className="mx-auto max-w-3xl space-y-5">
-      <h1 className="text-xl font-semibold">Pacientes</h1>
-      <Tarjeta className="p-4"><BuscarPaciente alElegir={(p) => nav(`/pacientes/${p.id}`)} /></Tarjeta>
-      <CitasProximas />
-      <ListaPacientes titulo="En riesgo de abandonar el tratamiento" ayuda="Tienen un tratamiento a medias y llevan tiempo sin cita. Agéndalos para que no lo dejen." clave="en-riesgo" fn={api.bandejas.enRiesgo} vacio="Nadie está en riesgo ahora."
-        fila={(r) => ({ id: r.tratamiento_id, pacienteId: r.paciente_id, nombre: r.paciente, detalle: `${r.dias_sin_cita} días sin cita`, agendar: true })} />
-      <ListaPacientes titulo="Dados de baja de mensajes" ayuda="Pidieron no recibir mensajes automáticos; sus citas se confirman por teléfono." clave="dados-de-baja" fn={api.bandejas.dadosDeBaja} vacio="Ningún paciente con cita próxima está dado de baja."
-        fila={(r) => ({ id: r.cita_id, pacienteId: r.paciente_id, nombre: r.paciente, detalle: `Cita ${fechaHora(r.inicio)}` })} />
+    <div className="mx-auto max-w-6xl space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold">Pacientes</h1>
+          <p className="text-sm text-tinta-suave">Directorio clínico con segmento, avance de tratamiento y siguiente etapa.</p>
+        </div>
+        <Boton onClick={() => setHojaNuevo(true)}>
+          <UserPlus className="size-4" aria-hidden />Nuevo paciente
+        </Boton>
+      </div>
+
+      {/* Subsecciones principales: Activos / Dados de baja */}
+      <div role="tablist" aria-label="Secciones de pacientes" className="flex flex-wrap gap-1.5 border-b border-linea pb-3">
+        {(
+          [
+            { id: "activos", texto: "Activos", total: resumen?.todos },
+            { id: "bajas", texto: "Dados de baja", total: resumen?.total_bajas },
+          ] as const
+        ).map((tab) => {
+          const activa = vista === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activa}
+              onClick={() => cambiarVista(tab.id)}
+              className={cn(
+                "inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-medium transition-colors md:min-h-10",
+                activa ? "border-marca bg-marca text-white" : "border-linea bg-papel text-tinta hover:bg-zinc-50",
+              )}
+            >
+              <span>{tab.texto}</span>
+              {tab.total !== undefined && (
+                <span className={cn("rounded-full px-1.5 py-0.5 text-xs font-semibold tabular-nums", activa ? "bg-white/20 text-white" : "bg-zinc-100 text-tinta")}>
+                  {tab.total}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <div role="tabpanel" aria-label={vista === "activos" ? "Activos" : "Dados de baja"} className="space-y-5">
+        {/* Barra de búsqueda instantánea y filtros */}
+        <Tarjeta className="space-y-4 p-4">
+          <form role="search" onSubmit={buscarAhora} className="flex flex-wrap items-end gap-2">
+            <div className="min-w-[16rem] flex-1">
+              <label htmlFor="buscar-pacientes-directorio" className="mb-1 block text-xs font-medium uppercase tracking-wider text-tinta-suave">
+                Buscar por nombre, documento o celular
+              </label>
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-500" aria-hidden />
+                <input
+                  id="buscar-pacientes-directorio"
+                  type="search"
+                  value={texto}
+                  onChange={(e) => setTexto(e.target.value)}
+                  placeholder="Ej. Camila, 10203040 o 3001112233"
+                  className="min-h-11 w-full rounded-[var(--radius-control)] border border-zinc-300 bg-papel py-2 pl-9 pr-9 text-sm text-tinta placeholder:text-zinc-500 transition-colors focus:border-marca md:min-h-10"
+                />
+                {texto && (
+                  <button
+                    type="button"
+                    aria-label="Borrar búsqueda"
+                    onClick={() => { setTexto(""); setQDebounced(""); setPagina(1); }}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-zinc-500 hover:bg-zinc-100 hover:text-tinta"
+                  >
+                    <X className="size-4" aria-hidden />
+                  </button>
+                )}
+              </div>
+            </div>
+            <button type="submit" className="sr-only">Buscar</button>
+            {hayFiltros && datos && datos.items.length > 0 && (
+              <Boton variante="secundario" className="min-h-11 md:min-h-10" onClick={limpiarFiltros}>Limpiar filtros</Boton>
+            )}
+          </form>
+
+          {vista === "activos" ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-linea pt-3">
+              <div role="group" aria-label="Filtrar por segmento" className="flex flex-wrap items-center gap-1.5">
+                {SEGMENTOS_CHIPS.map((c) => {
+                  const activo = segmento === c.valor;
+                  const conteo = resumen?.[c.campoResumen];
+                  return (
+                    <button
+                      key={c.valor}
+                      type="button"
+                      aria-pressed={activo}
+                      onClick={() => { setSegmento(c.valor); setPagina(1); }}
+                      className={cn(
+                        "inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors md:min-h-9",
+                        activo ? "border-marca bg-marca text-white" : "border-linea bg-papel text-tinta hover:bg-zinc-50",
+                      )}
+                    >
+                      <span>{c.texto}</span>
+                      {conteo !== undefined && (
+                        <span className={cn("rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums", activo ? "bg-white/20 text-white" : "bg-zinc-100 text-tinta")}>
+                          {conteo}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="sr-only" htmlFor="filtro-estado-dir">Estado operativo</label>
+                <select
+                  id="filtro-estado-dir"
+                  aria-label="Estado operativo"
+                  value={estado}
+                  onChange={(e) => { setEstado(e.target.value as EstadoDirectorioFiltro); setPagina(1); }}
+                  className="min-h-11 rounded-[var(--radius-control)] border border-zinc-300 bg-papel px-2.5 py-1.5 text-xs font-medium text-tinta tabular-nums focus:border-marca md:min-h-9"
+                >
+                  <option value="todos">Todos los estados</option>
+                  <option value="con_cita_proxima">
+                    Con cita próxima{resumen ? ` (${resumen.con_cita_proxima})` : ""}
+                  </option>
+                  <option value="en_seguimiento">
+                    En seguimiento{resumen ? ` (${resumen.en_seguimiento})` : ""}
+                  </option>
+                  <option value="en_riesgo">
+                    En riesgo{resumen ? ` (${resumen.en_riesgo})` : ""}
+                  </option>
+                  <option value="tratamiento_activo">Tratamiento activo</option>
+                  <option value="finalizado">Finalizado</option>
+                  <option value="sin_tratamiento">Sin tratamiento</option>
+                </select>
+
+                <label className="sr-only" htmlFor="filtro-especialista-dir">Especialista</label>
+                <select
+                  id="filtro-especialista-dir"
+                  aria-label="Especialista"
+                  value={profesionalId ?? ""}
+                  onChange={(e) => { setProfesionalId(e.target.value ? Number(e.target.value) : undefined); setPagina(1); }}
+                  className="min-h-11 rounded-[var(--radius-control)] border border-zinc-300 bg-papel px-2.5 py-1.5 text-xs font-medium text-tinta focus:border-marca md:min-h-9"
+                >
+                  <option value="">Todos los especialistas</option>
+                  {profs.data?.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+                </select>
+
+                <label className="sr-only" htmlFor="filtro-orden-dir">Ordenar por</label>
+                <select
+                  id="filtro-orden-dir"
+                  aria-label="Ordenar por"
+                  value={orden}
+                  onChange={(e) => { setOrden(e.target.value as OrdenDirectorio); setPagina(1); }}
+                  className="min-h-11 rounded-[var(--radius-control)] border border-zinc-300 bg-papel px-2.5 py-1.5 text-xs font-medium text-tinta focus:border-marca md:min-h-9"
+                >
+                  {ORDEN_OPCIONES.map((o) => <option key={o.valor} value={o.valor}>{o.texto}</option>)}
+                </select>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-linea pt-3" role="group" aria-label="Filtrar por tipo de baja">
+              {SUBTIPOS_BAJA_CHIPS.map((c) => {
+                const activo = subtipoBaja === c.valor;
+                const conteo = resumen?.[c.campoResumen];
+                return (
+                  <button
+                    key={c.valor}
+                    type="button"
+                    aria-pressed={activo}
+                    onClick={() => { setSubtipoBaja(c.valor); setPagina(1); }}
+                    className={cn(
+                      "inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors md:min-h-9",
+                      activo ? "border-marca bg-marca text-white" : "border-linea bg-papel text-tinta hover:bg-zinc-50",
+                    )}
+                  >
+                    <span>{c.texto}</span>
+                    {conteo !== undefined && (
+                      <span className={cn("rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums", activo ? "bg-white/20 text-white" : "bg-zinc-100 text-tinta")}>
+                        {conteo}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </Tarjeta>
+
+        {/* En Activos: Citas de hoy y mañana justo encima de la lista principal */}
+        {vista === "activos" && <CitasProximas />}
+
+        {dir.isPending ? (
+          <EsqueletoDirectorio />
+        ) : dir.error ? (
+          <Tarjeta><ErrorVista error={dir.error} reintentar={() => void dir.refetch()} /></Tarjeta>
+        ) : !datos || datos.items.length === 0 ? (
+          <Tarjeta>
+            <Vacio titulo="No encontramos pacientes">
+              {hayFiltros
+                ? "Prueba ajustando los filtros o borrando el texto de búsqueda."
+                : vista === "bajas"
+                  ? "No hay pacientes dados de baja del sistema ni sin mensajes automáticos."
+                  : "Aún no hay pacientes activos registrados en este negocio."}
+            </Vacio>
+            {hayFiltros && (
+              <div className="flex justify-center pb-8">
+                <Boton variante="secundario" onClick={limpiarFiltros}>Limpiar filtros</Boton>
+              </div>
+            )}
+          </Tarjeta>
+        ) : (
+          <Tarjeta className={cn("overflow-hidden transition-opacity", dir.isFetching && "opacity-75")}>
+            {vista === "activos" ? (
+              <>
+                <div className="hidden overflow-x-auto md:block">
+                  <table aria-label="Directorio de pacientes" className="w-full border-collapse text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-linea bg-fondo/60 text-xs font-medium uppercase tracking-wider text-tinta-suave">
+                        <th scope="col" className="px-4 py-3">Paciente</th>
+                        <th scope="col" className="px-4 py-3">Segmento</th>
+                        <th scope="col" className="px-4 py-3">Tratamiento y progreso</th>
+                        <th scope="col" className="px-4 py-3">Estado y siguiente etapa</th>
+                        <th scope="col" className="px-4 py-3 text-right">Acciones</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-linea">
+                      {datos.items.map((p) => <FilaDirectorio key={p.id} p={p} />)}
+                    </tbody>
+                  </table>
+                </div>
+
+                <ul aria-label="Lista de pacientes" className="divide-y divide-linea md:hidden">
+                  {datos.items.map((p) => <ItemMovilDirectorio key={p.id} p={p} />)}
+                </ul>
+              </>
+            ) : (
+              <>
+                <div className="hidden overflow-x-auto md:block">
+                  <table aria-label="Pacientes dados de baja" className="w-full border-collapse text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-linea bg-fondo/60 text-xs font-medium uppercase tracking-wider text-tinta-suave">
+                        <th scope="col" className="px-4 py-3">Paciente</th>
+                        <th scope="col" className="px-4 py-3">Segmento</th>
+                        <th scope="col" className="px-4 py-3">Tipo de baja</th>
+                        <th scope="col" className="px-4 py-3 text-right">Acciones</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-linea">
+                      {datos.items.map((p) => (
+                        <FilaBaja
+                          key={p.id}
+                          p={p}
+                          reactivando={mReactivar.isPending}
+                          alReactivar={(id) => mReactivar.mutate(id)}
+                        />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <ul aria-label="Lista de pacientes dados de baja" className="divide-y divide-linea md:hidden">
+                  {datos.items.map((p) => (
+                    <ItemMovilBaja
+                      key={p.id}
+                      p={p}
+                      reactivando={mReactivar.isPending}
+                      alReactivar={(id) => mReactivar.mutate(id)}
+                    />
+                  ))}
+                </ul>
+              </>
+            )}
+
+            {/* Paginación accesible */}
+            <nav
+              aria-label="Paginación de pacientes"
+              className="flex flex-wrap items-center justify-between gap-3 border-t border-linea bg-fondo/40 px-4 py-3 text-xs text-tinta-suave"
+            >
+              <p className="tabular-nums">
+                Mostrando <strong className="font-medium text-tinta">{inicio}–{fin}</strong> de <strong className="font-medium text-tinta">{datos.total}</strong> pacientes
+              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex items-center gap-1.5">
+                  <span>Por página</span>
+                  <select
+                    aria-label="Pacientes por página"
+                    value={porPagina}
+                    onChange={(e) => { setPorPagina(Number(e.target.value)); setPagina(1); }}
+                    className="min-h-11 rounded-[var(--radius-control)] border border-zinc-300 bg-papel px-2 py-1 text-xs font-medium text-tinta tabular-nums md:min-h-9"
+                  >
+                    {POR_PAGINA_OPCIONES.map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <Boton
+                    variante="secundario"
+                    pequeno
+                    className="min-h-11 md:min-h-9"
+                    disabled={datos.pagina <= 1}
+                    onClick={() => setPagina((x) => Math.max(1, x - 1))}
+                  >
+                    <ChevronLeft className="size-4" aria-hidden />Anterior
+                  </Boton>
+                  <span className="px-2 font-medium text-tinta tabular-nums">
+                    {datos.pagina} / {datos.total_paginas}
+                  </span>
+                  <Boton
+                    variante="secundario"
+                    pequeno
+                    className="min-h-11 md:min-h-9"
+                    disabled={datos.pagina >= datos.total_paginas}
+                    onClick={() => setPagina((x) => Math.min(datos.total_paginas, x + 1))}
+                  >
+                    Siguiente<ChevronRight className="size-4" aria-hidden />
+                  </Boton>
+                </div>
+              </div>
+            </nav>
+          </Tarjeta>
+        )}
+      </div>
+
+      <NuevoPacienteHoja
+        abierta={hojaNuevo}
+        alCerrar={() => setHojaNuevo(false)}
+        alCrear={(id) => nav(`/pacientes/${id}`)}
+      />
     </div>
+  );
+}
+
+function EsqueletoDirectorio() {
+  return (
+    <Tarjeta role="status" aria-busy="true" className="divide-y divide-linea">
+      <span className="sr-only">Cargando pacientes…</span>
+      {Array.from({ length: 5 }).map((_, i) => (
+        <div key={i} className="grid gap-3 px-4 py-3.5 md:grid-cols-[1.4fr_0.8fr_1.2fr_1.2fr_auto] md:items-center">
+          <div className="space-y-1.5">
+            <div className="h-4 w-40 animate-pulse rounded bg-zinc-200" />
+            <div className="h-3 w-32 animate-pulse rounded bg-zinc-100" />
+          </div>
+          <div className="h-5 w-24 animate-pulse rounded-full bg-zinc-200" />
+          <div className="space-y-1.5">
+            <div className="h-3.5 w-36 animate-pulse rounded bg-zinc-200" />
+            <div className="h-1.5 w-full animate-pulse rounded-full bg-zinc-100" />
+          </div>
+          <div className="space-y-1.5">
+            <div className="h-5 w-24 animate-pulse rounded-full bg-zinc-200" />
+            <div className="h-3 w-28 animate-pulse rounded bg-zinc-100" />
+          </div>
+          <div className="h-8 w-20 animate-pulse rounded bg-zinc-100" />
+        </div>
+      ))}
+    </Tarjeta>
+  );
+}
+
+function FilaDirectorio({ p }: { p: PacienteDirectorio }) {
+  const nombreCompleto = `${p.nombres} ${p.apellidos}`.trim();
+  const faltante = p.siguiente_etapa
+    ? formatearFaltante(p.siguiente_etapa.faltan_horas, p.siguiente_etapa.faltan_dias, p.siguiente_etapa.atrasado_dias)
+    : null;
+  return (
+    <tr className="align-top transition-colors hover:bg-zinc-50/70">
+      <td className="px-4 py-3">
+        <div className="space-y-0.5">
+          <Link
+            to={`/pacientes/${p.id}`}
+            className="font-medium text-tinta underline decoration-zinc-300 underline-offset-2 hover:decoration-tinta"
+          >
+            {nombreCompleto}
+          </Link>
+          <p className="text-xs text-tinta-suave tabular-nums">
+            Doc. {p.documento ?? "—"} · {p.celular ?? (p.responsable ? `Gestiona: ${p.responsable.nombre}` : "Sin celular")}
+          </p>
+          {!p.acepta_mensajes && (
+            <p className="inline-flex items-center gap-1 text-xs font-medium text-amber-900">
+              <BellOff className="size-3" aria-hidden />Sin mensajes automáticos
+            </p>
+          )}
+        </div>
+      </td>
+      <td className="px-4 py-3">
+        <EtiquetaSegmento internacional={p.internacional} deportista={p.deportista} mostrarRegular />
+      </td>
+      <td className="min-w-48 px-4 py-3">
+        {p.tratamiento ? (
+          <div className="space-y-1.5">
+            <div>
+              <p className="font-medium text-tinta">{p.tratamiento.nombre}</p>
+              <p className="text-xs text-tinta-suave">{p.tratamiento.profesional}</p>
+            </div>
+            <BarraProgreso
+              compacto
+              atendidas={p.tratamiento.sesiones_atendidas}
+              previstas={p.tratamiento.sesiones_previstas}
+              porcentaje={p.tratamiento.porcentaje}
+              etiqueta={`Progreso de ${p.tratamiento.nombre}`}
+            />
+          </div>
+        ) : (
+          <span className="text-xs text-tinta-suave">Sin plan activo</span>
+        )}
+      </td>
+      <td className="min-w-44 px-4 py-3">
+        <div className="space-y-1">
+          <EtiquetaEstadoOperativo estado={p.estado_operativo} />
+          {p.siguiente_etapa && (
+            <p className="text-xs text-tinta-suave tabular-nums">
+              <span className="font-medium text-tinta">{p.siguiente_etapa.etiqueta}</span>
+              {faltante && <span className="ml-1.5">{faltante}</span>}
+            </p>
+          )}
+          {p.cambios_fecha > 0 && (
+            <p className="text-xs text-tinta-suave tabular-nums">
+              {p.cambios_fecha === 1 ? "1 cambio de fecha" : `${p.cambios_fecha} cambios de fecha`}
+            </p>
+          )}
+        </div>
+      </td>
+      <td className="whitespace-nowrap px-4 py-3 text-right">
+        <Link
+          to={`/agendar?paciente=${p.id}`}
+          className="inline-flex min-h-9 items-center rounded-[var(--radius-control)] bg-marca px-3 py-1.5 text-xs font-medium text-white hover:bg-marca-suave"
+        >
+          Agendar
+        </Link>
+      </td>
+    </tr>
+  );
+}
+
+function ItemMovilDirectorio({ p }: { p: PacienteDirectorio }) {
+  const nombreCompleto = `${p.nombres} ${p.apellidos}`.trim();
+  const faltante = p.siguiente_etapa
+    ? formatearFaltante(p.siguiente_etapa.faltan_horas, p.siguiente_etapa.faltan_dias, p.siguiente_etapa.atrasado_dias)
+    : null;
+  return (
+    <li className="space-y-3 p-4 text-sm">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="space-y-0.5">
+          <Link
+            to={`/pacientes/${p.id}`}
+            className="font-semibold text-tinta underline decoration-zinc-300 underline-offset-2 hover:decoration-tinta"
+          >
+            {nombreCompleto}
+          </Link>
+          <p className="text-xs text-tinta-suave tabular-nums">
+            Doc. {p.documento ?? "—"} · {p.celular ?? (p.responsable ? `Gestiona: ${p.responsable.nombre}` : "Sin celular")}
+          </p>
+        </div>
+        <EtiquetaEstadoOperativo estado={p.estado_operativo} />
+      </div>
+
+      <EtiquetaSegmento internacional={p.internacional} deportista={p.deportista} mostrarRegular />
+
+      {p.tratamiento && (
+        <div className="space-y-1">
+          <p className="text-xs font-medium text-tinta">{p.tratamiento.nombre} <span className="font-normal text-tinta-suave">· {p.tratamiento.profesional}</span></p>
+          <BarraProgreso
+            compacto
+            atendidas={p.tratamiento.sesiones_atendidas}
+            previstas={p.tratamiento.sesiones_previstas}
+            porcentaje={p.tratamiento.porcentaje}
+          />
+        </div>
+      )}
+
+      {p.siguiente_etapa && (
+        <p className="text-xs text-tinta-suave tabular-nums">
+          <span className="font-medium text-tinta">{p.siguiente_etapa.etiqueta}</span>
+          {faltante && <span className="ml-1.5">{faltante}</span>}
+        </p>
+      )}
+
+      <div className="pt-1">
+        <Link
+          to={`/agendar?paciente=${p.id}`}
+          className="inline-flex min-h-11 w-full items-center justify-center rounded-[var(--radius-control)] bg-marca px-3 py-2 text-xs font-medium text-white hover:bg-marca-suave"
+        >
+          Agendar
+        </Link>
+      </div>
+    </li>
+  );
+}
+
+function EtiquetasTipoBaja({ p }: { p: PacienteDirectorio }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {!p.activo && (
+        <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-950">
+          <UserX className="size-3 shrink-0" aria-hidden />
+          Dado de baja del sistema
+        </span>
+      )}
+      {!p.activo && p.baja_sistema_en && (
+        <span className="text-xs text-tinta-suave tabular-nums">
+          {fechaHora(p.baja_sistema_en)}
+        </span>
+      )}
+      {!p.acepta_mensajes && (
+        <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-950">
+          <BellOff className="size-3 shrink-0" aria-hidden />
+          Sin mensajes automáticos
+        </span>
+      )}
+    </div>
+  );
+}
+
+function FilaBaja({ p, reactivando, alReactivar }: {
+  p: PacienteDirectorio;
+  reactivando: boolean;
+  alReactivar: (id: number) => void;
+}) {
+  const nombreCompleto = `${p.nombres} ${p.apellidos}`.trim();
+  return (
+    <tr className="align-top transition-colors hover:bg-zinc-50/70">
+      <td className="px-4 py-3">
+        <div className="space-y-0.5">
+          <Link
+            to={`/pacientes/${p.id}`}
+            className="font-medium text-tinta underline decoration-zinc-300 underline-offset-2 hover:decoration-tinta"
+          >
+            {nombreCompleto}
+          </Link>
+          <p className="text-xs text-tinta-suave tabular-nums">
+            Doc. {p.documento ?? "—"} · {p.celular ?? (p.responsable ? `Gestiona: ${p.responsable.nombre}` : "Sin celular")}
+          </p>
+        </div>
+      </td>
+      <td className="px-4 py-3">
+        <EtiquetaSegmento internacional={p.internacional} deportista={p.deportista} mostrarRegular />
+      </td>
+      <td className="px-4 py-3">
+        <EtiquetasTipoBaja p={p} />
+      </td>
+      <td className="whitespace-nowrap px-4 py-3 text-right">
+        {!p.activo ? (
+          <Confirmar
+            etiqueta="Reactivar"
+            variante="primario"
+            pequeno
+            icono={<RotateCcw className="size-3.5" aria-hidden />}
+            si="Sí, reactivar"
+            deshabilitado={reactivando}
+            pregunta={<><b>{nombreCompleto}</b> volverá al listado de pacientes activos, reasignaciones y seguimientos automáticos.</>}
+            alConfirmar={() => alReactivar(p.id)}
+          />
+        ) : (
+          <Link
+            to={`/agendar?paciente=${p.id}`}
+            className="inline-flex min-h-9 items-center rounded-[var(--radius-control)] bg-marca px-3 py-1.5 text-xs font-medium text-white hover:bg-marca-suave"
+          >
+            Agendar
+          </Link>
+        )}
+      </td>
+    </tr>
+  );
+}
+
+function ItemMovilBaja({ p, reactivando, alReactivar }: {
+  p: PacienteDirectorio;
+  reactivando: boolean;
+  alReactivar: (id: number) => void;
+}) {
+  const nombreCompleto = `${p.nombres} ${p.apellidos}`.trim();
+  return (
+    <li className="space-y-3 p-4 text-sm">
+      <div className="space-y-0.5">
+        <Link
+          to={`/pacientes/${p.id}`}
+          className="font-semibold text-tinta underline decoration-zinc-300 underline-offset-2 hover:decoration-tinta"
+        >
+          {nombreCompleto}
+        </Link>
+        <p className="text-xs text-tinta-suave tabular-nums">
+          Doc. {p.documento ?? "—"} · {p.celular ?? (p.responsable ? `Gestiona: ${p.responsable.nombre}` : "Sin celular")}
+        </p>
+      </div>
+      <EtiquetaSegmento internacional={p.internacional} deportista={p.deportista} mostrarRegular />
+      <EtiquetasTipoBaja p={p} />
+      <div className="pt-1">
+        {!p.activo ? (
+          <Confirmar
+            etiqueta="Reactivar"
+            variante="primario"
+            icono={<RotateCcw className="size-3.5" aria-hidden />}
+            si="Sí, reactivar"
+            deshabilitado={reactivando}
+            pregunta={<><b>{nombreCompleto}</b> volverá al listado de pacientes activos, reasignaciones y seguimientos automáticos.</>}
+            alConfirmar={() => alReactivar(p.id)}
+          />
+        ) : (
+          <Link
+            to={`/agendar?paciente=${p.id}`}
+            className="inline-flex min-h-11 w-full items-center justify-center rounded-[var(--radius-control)] bg-marca px-3 py-2 text-xs font-medium text-white hover:bg-marca-suave"
+          >
+            Agendar
+          </Link>
+        )}
+      </div>
+    </li>
   );
 }
 
@@ -37,43 +759,34 @@ function CitasProximas() {
   const q = useAgenda(hoy, manana);
   return (
     <section aria-label="Citas de hoy y mañana" className="space-y-2">
-      <h2 className="text-sm font-semibold">Con cita hoy y mañana</h2>
       <Consulta q={q}>
         {(a) => {
-          const citas = a.citas.filter((c) => ACTIVAS.has(c.estado) || c.estado === "atendida").sort((x, y) => (x.inicio ?? "").localeCompare(y.inicio ?? ""));
-          if (citas.length === 0) return <Tarjeta><Vacio titulo="Sin citas hoy ni mañana" /></Tarjeta>;
+          const citas = a.citas
+            .filter((c) => ACTIVAS.has(c.estado) || c.estado === "atendida")
+            .sort((x, y) => (x.inicio ?? "").localeCompare(y.inicio ?? ""));
+          if (citas.length === 0) {
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-linea bg-papel px-4 py-2.5 text-sm">
+                <span className="font-medium text-tinta">Con cita hoy y mañana</span>
+                <span className="text-tinta-suave">Sin citas programadas</span>
+              </div>
+            );
+          }
           return (
-            <Tarjeta className="divide-y divide-linea">{citas.map((c) => (
-              <Link key={c.id} to={`/pacientes/${c.paciente_id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm hover:bg-zinc-50">
-                <span className="w-28 shrink-0 text-tinta-suave">{c.dia === hoy ? "Hoy" : "Mañana"}{c.inicio ? ` · ${horaDe(c.inicio)}` : ""}</span>
-                <span className="min-w-0 flex-1"><b>{c.paciente}</b><br /><span className="text-tinta-suave">{c.servicio} · {c.profesional}</span></span>
-                <EtiquetaEstado estado={c.estado} /></Link>))}</Tarjeta>
+            <>
+              <h2 className="text-sm font-semibold">Con cita hoy y mañana</h2>
+              <Tarjeta className="divide-y divide-linea">
+                {citas.map((c) => (
+                  <Link key={c.id} to={`/pacientes/${c.paciente_id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm hover:bg-zinc-50">
+                    <span className="w-28 shrink-0 text-tinta-suave tabular-nums">{c.dia === hoy ? "Hoy" : "Mañana"}{c.inicio ? ` · ${horaDe(c.inicio)}` : ""}</span>
+                    <span className="min-w-0 flex-1"><b>{c.paciente}</b><br /><span className="text-tinta-suave">{c.servicio} · {c.profesional}</span></span>
+                    <EtiquetaEstado estado={c.estado} />
+                  </Link>
+                ))}
+              </Tarjeta>
+            </>
           );
         }}
-      </Consulta>
-    </section>
-  );
-}
-
-function ListaPacientes<T extends object>({ titulo, ayuda, clave, fn, vacio, fila }: {
-  titulo: string; ayuda: string; clave: string; fn: () => Promise<T[]>; vacio: string;
-  fila: (x: T) => { id: number; pacienteId: number; nombre: string; detalle: string; agendar?: boolean };
-}) {
-  const q = useQuery({ queryKey: ["bandeja", clave], queryFn: fn, refetchInterval: CADA_MINUTO });
-  return (
-    <section aria-label={titulo} className="space-y-2">
-      <div><h2 className="text-sm font-semibold">{titulo}</h2><p className="text-sm text-tinta-suave">{ayuda}</p></div>
-      <Consulta q={q}>
-        {(l) => l.length === 0 ? <Tarjeta><Vacio titulo={vacio} /></Tarjeta> : (
-          <Tarjeta className="divide-y divide-linea">{l.map((x) => {
-            const f = fila(x);
-            return (
-              <div key={f.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm">
-                <Link to={`/pacientes/${f.pacienteId}`} className="min-w-40 flex-1 font-medium underline">{f.nombre}</Link>
-                <span className="text-tinta-suave">{f.detalle}</span>
-                {f.agendar && <Link to={`/agendar?paciente=${f.pacienteId}`} className="font-medium underline">Agendar</Link>}
-              </div>);
-          })}</Tarjeta>)}
       </Consulta>
     </section>
   );
@@ -102,44 +815,14 @@ function Familia({ f }: { f: FichaCompleta }) {
   );
 }
 
-const APARTADOS = ["Citas e historial", "Seguimientos", "Mensajes", "Se pueden deshacer"] as const;
+const APARTADOS = ["Tratamientos y seguimiento", "Citas e historial", "Seguimientos", "Mensajes", "Se pueden deshacer"] as const;
 
 export function Ficha() {
   const id = Number(useParams().id);
   const q = useQuery({ queryKey: ["ficha", id], queryFn: () => api.pacientes.ficha(id), enabled: Number.isFinite(id) });
-  const [apartado, setApartado] = useState<(typeof APARTADOS)[number]>("Citas e historial");
   return (
     <Consulta q={q}>
-      {(f) => (
-        <div className="space-y-4">
-          <Link to="/pacientes" className="text-sm underline">← Buscar otro paciente</Link>
-          <Tarjeta className="flex flex-wrap items-start justify-between gap-3 p-4">
-            <div>
-              <h1 className="flex flex-wrap items-center gap-2 text-xl font-semibold">{f.paciente.nombres} {f.paciente.apellidos}
-                <AltoValor internacional={f.paciente.internacional} deportista={f.paciente.deportista} /></h1>
-              <p className="text-sm text-tinta-suave">Documento {f.paciente.documento ?? "—"} · {f.paciente.celular ?? "sin celular"}{f.paciente.correo ? ` · ${f.paciente.correo}` : ""}</p>
-              <Familia f={f} />
-              <MarcasAltoValor f={f} />
-              {!f.paciente.acepta_mensajes && (
-                <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-sm font-medium text-amber-950"><BellOff className="size-4" aria-hidden />Dado de baja de mensajes automáticos</p>
-              )}
-            </div>
-            <Link to={`/agendar?paciente=${f.paciente.id}`} className="rounded-[var(--radius-control)] bg-marca px-4 py-2 text-sm font-medium text-white">Agendar cita</Link>
-          </Tarjeta>
-          <div role="tablist" aria-label="Apartados de la ficha" className="flex gap-1 overflow-x-auto">
-            {APARTADOS.map((a) => (
-              <button key={a} role="tab" aria-selected={a === apartado} onClick={() => setApartado(a)}
-                className={cn("shrink-0 rounded-full border px-3 py-1.5 text-sm font-medium", a === apartado ? "border-marca bg-marca text-white" : "border-linea bg-papel hover:bg-zinc-50")}>{a}</button>
-            ))}
-          </div>
-          <div role="tabpanel" aria-label={apartado}>
-            {apartado === "Citas e historial" && <CitasEHistorial f={f} />}
-            {apartado === "Seguimientos" && <Seguimientos f={f} />}
-            {apartado === "Mensajes" && <Mensajes f={f} />}
-            {apartado === "Se pueden deshacer" && <Reversibles f={f} />}
-          </div>
-        </div>
-      )}
+      {(f) => <FichaContenido key={f.paciente.id} f={f} />}
     </Consulta>
   );
 }
@@ -150,30 +833,144 @@ const ORIGEN_MARCA = {
   recepcion: null,
 } as const;
 
-/** Internacional y deportista de alto nivel: los segmentos que la clínica quiere atender primero. Se guardan al marcar. */
-function MarcasAltoValor({ f }: { f: FichaCompleta }) {
+function FichaContenido({ f }: { f: FichaCompleta }) {
+  const [apartado, setApartado] = useState<(typeof APARTADOS)[number]>("Tratamientos y seguimiento");
   const p = f.paciente;
+  const estaActivo = p.activo !== false;
+  const nombreCompleto = `${p.nombres} ${p.apellidos}`.trim();
   // Lo último que se guardó manda mientras la ficha siga siendo la de antes de guardar: así marcar una casilla tras
-  // otra no deshace la primera. En cuanto llega la ficha nueva, manda ella.
+  // otra no deshace la primera y la cabecera refleja el cambio optimista de inmediato.
   const desdeFicha = { internacional: p.internacional, deportista: p.deportista };
   const [guardado, setGuardado] = useState<{ valor: Segmentos; antes: Segmentos } | null>(null);
-  const m = useAccion((s: Segmentos) => api.pacientes.segmentos(p.id, s), {
+  const mSeg = useAccion((s: Segmentos) => api.pacientes.segmentos(p.id, s), {
     ok: "Marca guardada",
     alExito: (d) => setGuardado({ valor: { internacional: d.internacional, deportista: d.deportista }, antes: desdeFicha }),
   });
+  const mBaja = useAccion(() => api.pacientes.darDeBaja(p.id), { ok: "Paciente dado de baja del sistema" });
+  const mReactivar = useAccion(() => api.pacientes.reactivar(p.id), { ok: "Paciente reactivado" });
+
   const fichaVieja = guardado && guardado.antes.internacional === desdeFicha.internacional && guardado.antes.deportista === desdeFicha.deportista;
-  const vigente = m.isPending ? m.variables! : fichaVieja ? guardado.valor : desdeFicha;
-  const cambiar = (s: Partial<Segmentos>) => m.mutate({ ...vigente, ...s });
+  const vigente = mSeg.isPending ? mSeg.variables! : fichaVieja ? guardado.valor : desdeFicha;
+  const cambiarSeg = (s: Partial<Segmentos>) => mSeg.mutate({ ...vigente, ...s });
   const nota = p.segmento_origen ? ORIGEN_MARCA[p.segmento_origen] : null;
+  const telHref = p.celular ? `tel:${p.celular.replace(/[^\d+]/g, "")}` : null;
+  const responsable = f.familia.responsable;
+
   return (
-    <fieldset className="mt-2 text-sm" disabled={m.isPending}>
-      <legend className="sr-only">Paciente de alto valor</legend>
-      <div className="flex flex-wrap gap-x-4 gap-y-1">
-        <Casilla etiqueta="Internacional" checked={vigente.internacional} onChange={(e) => cambiar({ internacional: e.target.checked })} />
-        <Casilla etiqueta="Deportista de alto nivel" checked={vigente.deportista} onChange={(e) => cambiar({ deportista: e.target.checked })} />
+    <div className="mx-auto max-w-5xl space-y-4">
+      <Link to="/pacientes" className="text-sm underline">← Volver a pacientes</Link>
+
+      {!estaActivo && (
+        <Aviso tipo="aviso">
+          <strong>Paciente dado de baja del sistema</strong>
+          {p.baja_sistema_en ? <> desde el <span className="tabular-nums">{fechaHora(p.baja_sistema_en)}</span></> : null}.
+          {" "}Queda fuera de reasignaciones, seguimientos y envíos automáticos. Se reactiva automáticamente si vuelve a ingresar, o puedes reactivarlo manualmente aquí.
+        </Aviso>
+      )}
+
+      <Tarjeta className="flex flex-wrap items-start justify-between gap-4 p-4 sm:p-5">
+        <div className="space-y-1.5">
+          <h1 className="flex flex-wrap items-center gap-2 text-xl font-semibold">
+            {p.nombres} {p.apellidos}
+            <EtiquetaSegmento internacional={vigente.internacional} deportista={vigente.deportista} mostrarRegular />
+          </h1>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-tinta-suave tabular-nums">
+            <span>Documento {p.documento ?? "—"}</span>
+            <span aria-hidden>·</span>
+            {p.celular && telHref ? (
+              <a href={telHref} className="inline-flex items-center gap-1 font-medium text-tinta underline">
+                <Phone className="size-3.5" aria-hidden />{p.celular}
+              </a>
+            ) : responsable ? (
+              <span>
+                Sin celular · contacto:{" "}
+                <Link to={`/pacientes/${responsable.id}`} className="font-medium text-tinta underline">
+                  {responsable.nombre}
+                </Link>
+              </span>
+            ) : (
+              <span>Sin celular</span>
+            )}
+            {p.correo && (
+              <>
+                <span aria-hidden>·</span>
+                <a href={`mailto:${p.correo}`} className="inline-flex items-center gap-1 underline">
+                  <Mail className="size-3.5" aria-hidden />{p.correo}
+                </a>
+              </>
+            )}
+          </div>
+          <Familia f={f} />
+          <fieldset className="pt-1 text-sm" disabled={mSeg.isPending}>
+            <legend className="sr-only">Paciente de alto valor</legend>
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              <Casilla etiqueta="Internacional" checked={vigente.internacional} onChange={(e) => cambiarSeg({ internacional: e.target.checked })} />
+              <Casilla etiqueta="Deportista de alto nivel" checked={vigente.deportista} onChange={(e) => cambiarSeg({ deportista: e.target.checked })} />
+            </div>
+            {nota && (vigente.internacional || vigente.deportista) && <p className="mt-1 text-tinta-suave">{nota}</p>}
+          </fieldset>
+          {!p.acepta_mensajes && (
+            <p className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-medium text-amber-950">
+              <BellOff className="size-3.5" aria-hidden />Dado de baja de mensajes automáticos
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {estaActivo ? (
+            <>
+              <Link to={`/agendar?paciente=${p.id}`} className="inline-flex min-h-10 items-center rounded-[var(--radius-control)] bg-marca px-4 py-2 text-sm font-medium text-white hover:bg-marca-suave">
+                Agendar cita
+              </Link>
+              <Confirmar
+                etiqueta="Dar de baja"
+                variante="peligro"
+                si="Sí, dar de baja"
+                deshabilitado={mBaja.isPending}
+                pregunta={<><b>{nombreCompleto}</b> saldrá de pacientes activos, reasignaciones y seguimientos automáticos. Podrás reactivarlo manualmente luego o se reactivará automáticamente si vuelve a ingresar.</>}
+                alConfirmar={() => mBaja.mutate(undefined)}
+              />
+            </>
+          ) : (
+            <Confirmar
+              etiqueta="Reactivar paciente"
+              variante="primario"
+              icono={<RotateCcw className="size-4" aria-hidden />}
+              si="Sí, reactivar"
+              deshabilitado={mReactivar.isPending}
+              pregunta={<><b>{nombreCompleto}</b> volverá a pacientes activos, reasignaciones y seguimientos automáticos.</>}
+              alConfirmar={() => mReactivar.mutate(undefined)}
+            />
+          )}
+        </div>
+      </Tarjeta>
+
+      <div role="tablist" aria-label="Apartados de la ficha" className="flex gap-1.5 overflow-x-auto pb-0.5">
+        {APARTADOS.map((a) => (
+          <button
+            key={a}
+            type="button"
+            role="tab"
+            aria-selected={a === apartado}
+            onClick={() => setApartado(a)}
+            className={cn(
+              "min-h-11 shrink-0 cursor-pointer rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors md:min-h-10",
+              a === apartado ? "border-marca bg-marca text-white" : "border-linea bg-papel text-tinta hover:bg-zinc-50",
+            )}
+          >
+            {a}
+          </button>
+        ))}
       </div>
-      {nota && (vigente.internacional || vigente.deportista) && <p className="text-tinta-suave">{nota}</p>}
-    </fieldset>
+
+      <div role="tabpanel" aria-label={apartado}>
+        {apartado === "Tratamientos y seguimiento" && <TratamientosPaciente f={f} />}
+        {apartado === "Citas e historial" && <CitasEHistorial f={f} />}
+        {apartado === "Seguimientos" && <Seguimientos f={f} />}
+        {apartado === "Mensajes" && <Mensajes f={f} />}
+        {apartado === "Se pueden deshacer" && <Reversibles f={f} />}
+      </div>
+    </div>
   );
 }
 
@@ -202,14 +999,55 @@ function CitasEHistorial({ f }: { f: FichaCompleta }) {
 }
 
 function Seguimientos({ f }: { f: FichaCompleta }) {
+  const nombrePaciente = `${f.paciente.nombres} ${f.paciente.apellidos}`.trim();
   if (f.casos.length === 0) return <Tarjeta><Vacio titulo="Sin seguimientos">No hay casos de seguimiento (cancelaciones, inasistencias o recuperación) para este paciente.</Vacio></Tarjeta>;
   return (
-    <div className="space-y-3">{f.casos.map((c) => (
-      <Tarjeta key={c.id} className="p-4 text-sm">
-        <p className="font-medium">{c.tipo.replace(/_/g, " ")} · {c.estado}{c.escalado && " · necesita llamada"}</p>
-        <p className="text-tinta-suave">Abierto {fechaHora(c.abierto_en)}{c.cerrado_en ? ` · cerrado ${fechaHora(c.cerrado_en)}` : ""}</p>
-        {c.intentos.length > 0 && <ul className="mt-2 list-inside list-disc">{c.intentos.map((i) => <li key={i.numero}>Intento {i.numero} por {i.canal}: {(i.resultado ?? "pendiente").replace(/_/g, " ")} ({fechaHora(i.momento)})</li>)}</ul>}
-      </Tarjeta>))}</div>
+    <div className="space-y-3">{f.casos.map((c) => {
+      const faltante = formatearFaltante(c.faltan_horas ?? null, null, null);
+      return (
+        <Tarjeta key={c.id} className="space-y-3 p-4 text-sm">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <p className="font-medium capitalize">
+                {c.tipo.replace(/_/g, " ")} · {c.estado}
+                {c.escalado && <span className="ml-1.5 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-xs font-medium normal-case text-rose-950">Necesita llamada</span>}
+              </p>
+              <p className="text-xs text-tinta-suave tabular-nums">
+                Abierto {fechaHora(c.abierto_en)}{c.cerrado_en ? ` · cerrado ${fechaHora(c.cerrado_en)}` : ""}
+              </p>
+            </div>
+            {(faltante || c.proxima_tarea_en) && (
+              <div className="flex items-center gap-1.5 text-xs text-tinta-suave tabular-nums">
+                <Clock className="size-3.5" aria-hidden />
+                {faltante && <span className="rounded-full border border-linea bg-fondo px-2 py-0.5 font-medium text-tinta">{faltante}</span>}
+                {c.proxima_tarea_en && <span>{fechaHora(c.proxima_tarea_en)}</span>}
+              </div>
+            )}
+          </div>
+
+          {c.total_etapas > 0 && (
+            <StepperSeguimiento actual={c.etapa_actual} total={c.total_etapas} />
+          )}
+
+          {c.intentos.length > 0 && (
+            <ul className="list-inside list-disc space-y-0.5 text-xs text-tinta-suave tabular-nums">
+              {c.intentos.map((i) => (
+                <li key={i.numero}>
+                  Intento {i.numero} por {i.canal}: {(i.resultado ?? "pendiente").replace(/_/g, " ")} ({fechaHora(i.momento)})
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {(c.estado === "abierto" || (c.estado === "agotado" && c.escalado)) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-linea pt-3">
+              <span className="text-xs text-tinta-suave">Registrar gestión telefónica:</span>
+              <AccionesLlamadaSeguimiento casoId={c.id} paciente={nombrePaciente} />
+            </div>
+          )}
+        </Tarjeta>
+      );
+    })}</div>
   );
 }
 

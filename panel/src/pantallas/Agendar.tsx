@@ -5,7 +5,7 @@ import { api, ApiError } from "@/api/cliente";
 import { useAccion, useProfesionales, useServicios } from "@/api/consultas";
 import type { PacienteResumen } from "@/api/tipos";
 import { fechaDe, fechaHora } from "@/lib/tiempo";
-import { Boton, Casilla, Entrada, Seleccion, Tarjeta } from "@/ui/controles";
+import { Boton, Casilla, Entrada, EtiquetaSegmento, Seleccion, Tarjeta } from "@/ui/controles";
 import { Aviso, Consulta, Vacio } from "@/ui/vistas";
 import { SelectorEspacios } from "./Espacios";
 
@@ -100,8 +100,13 @@ export function BuscarPaciente({ alElegir }: { alElegir: (p: { id: number; nombr
           {(lista) => lista.length === 0
             ? <Vacio titulo="No encontramos pacientes">Revisa el texto o crea el paciente nuevo.</Vacio>
             : <ul className="divide-y divide-linea rounded-xl border border-linea">{lista.map((p) => (
-              <li key={p.id}><button className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-sm hover:bg-zinc-50" onClick={() => alElegir({ id: p.id, nombre: nombre(p) })}>
-                <span className="font-medium">{nombre(p)}</span><span className="text-tinta-suave">{p.documento} · {p.celular ?? "sin celular"}</span></button></li>
+              <li key={p.id}><button className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-3 py-2.5 text-left text-sm hover:bg-zinc-50" onClick={() => alElegir({ id: p.id, nombre: nombre(p) })}>
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium">{nombre(p)}</span>
+                  <EtiquetaSegmento internacional={p.internacional} deportista={p.deportista} mostrarRegular />
+                </span>
+                <span className="text-tinta-suave tabular-nums">{p.documento ?? "—"} · {p.celular ?? "sin celular"}</span>
+              </button></li>
             ))}</ul>}
         </Consulta>
       )}

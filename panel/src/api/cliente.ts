@@ -2,10 +2,10 @@
 // `ApiError` con `codigo` y `mensaje`, y expone funciones tipadas por recurso.
 import type { CitaEnConflicto } from "./tipos";
 import type {
-  Agenda, Baja, Bloqueo, Cierre, CitaDetalle, Contacto, ConteoBandejas, Desenlace, Profesional, Servicio, Motivo, Horario,
-  EnRiesgo, Espacios, FichaCompleta, FiltrosIndicadores, FilaDimension, MotivoIndicador, NoConfirmada, NuevoBloqueo,
-  NuevoPaciente, PacienteResumen, Segmentos, SegmentosOut, PuntoTendencia, Resumen, ResultadoGestion, Seguimiento, Sesion, SinDesenlace,
-  SinInterpretar, Sistema, FaltaRepetida, CitaPerdida, Recordatorios, CeldaDiaHora, ResumenDia, TiempoEntreCitas, CupoLibre, NuevoUsuario, UsuarioAdmin, UsuarioConClave, Rol, Metas, Pendientes, Reagendamiento, AsistenteEstado, AsistenteRespuesta,
+  ActualizarTratamiento, Agenda, Baja, Bloqueo, Cierre, CitaDetalle, Contacto, ConteoBandejas, Desenlace, DirectorioPacientes, EstadoActivoPaciente, Profesional, Servicio, Motivo, Horario,
+  EnRiesgo, Espacios, FichaCompleta, FiltrosDirectorio, FiltrosIndicadores, FilaDimension, MotivoIndicador, NoConfirmada, NuevoBloqueo,
+  NuevoPacienteEntrada, NuevoTratamiento, PacienteResumen, Segmentos, SegmentosOut, PuntoTendencia, Resumen, ResultadoGestion, Seguimiento, Sesion, SinDesenlace,
+  SinInterpretar, Sistema, FaltaRepetida, CitaPerdida, Recordatorios, CeldaDiaHora, ResumenDia, TiempoEntreCitas, TratamientoActualizado, CupoLibre, NuevoUsuario, UsuarioAdmin, UsuarioConClave, Rol, Metas, Pendientes, Reagendamiento, AsistenteEstado, AsistenteRespuesta,
 } from "./tipos";
 
 const BASE = "/api/v1";
@@ -96,9 +96,14 @@ export const api = {
   },
   pacientes: {
     buscar: (q: string) => get<PacienteResumen[]>("/pacientes", { q }),
-    crear: (p: NuevoPaciente) => post<{ paciente_id: number }>("/pacientes", p),
+    directorio: (filtros?: FiltrosDirectorio) => get<DirectorioPacientes>("/pacientes/directorio", filtros),
+    crear: (p: NuevoPacienteEntrada) => post<{ paciente_id: number }>("/pacientes", { internacional: false, deportista: false, ...p }),
     ficha: (id: number) => get<FichaCompleta>(`/pacientes/${id}`),
     segmentos: (id: number, s: Segmentos) => pedir<SegmentosOut>("PUT", `/pacientes/${id}/segmentos`, { cuerpo: s }),
+    darDeBaja: (id: number) => post<EstadoActivoPaciente>(`/pacientes/${id}/baja`),
+    reactivar: (id: number) => post<EstadoActivoPaciente>(`/pacientes/${id}/reactivar`),
+    crearTratamiento: (id: number, d: NuevoTratamiento) => post<TratamientoActualizado>(`/pacientes/${id}/tratamientos`, d),
+    actualizarTratamiento: (tratamientoId: number, d: ActualizarTratamiento) => pedir<TratamientoActualizado>("PUT", `/tratamientos/${tratamientoId}`, { cuerpo: d }),
   },
   bandejas: {
     conteo: () => get<ConteoBandejas>("/bandejas"),

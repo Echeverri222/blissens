@@ -321,20 +321,18 @@ describe("ficha del paciente", () => {
 });
 
 describe("pacientes precargados", () => {
-  it("muestra sin buscar las citas de hoy y mañana, los pacientes en riesgo y los dados de baja", async () => {
+  it("muestra sin buscar las citas de hoy y mañana encima del directorio principal y sin listas simples duplicadas", async () => {
     servidor.use(
       http.get(`${API}/agenda`, () => HttpResponse.json(agenda([cita({ estado: "no_confirmada" }), cita({ id: 11, dia: "2026-11-17", inicio: "2026-11-17T08:00:00-05:00", paciente_id: 9, paciente: "Marta Ruiz" })]))),
-      http.get(`${API}/bandejas/en-riesgo`, () => HttpResponse.json([{ tratamiento_id: 3, paciente_id: 12, paciente: "Pedro Soto", ultima_cita: "2026-08-01", dias_sin_cita: 90, caso_id: null }])),
-      http.get(`${API}/bandejas/dados-de-baja`, () => HttpResponse.json([{ cita_id: 20, inicio: "2026-11-18T09:00:00-05:00", paciente_id: 13, paciente: "Rosa Vega", celular: "+573001110000", profesional: "Dra. Uno", id: 20, fin: "2026-11-18T10:00:00-05:00", estado: "programada" }])));
+    );
     montar("/pacientes", AUX);
     const hoy = await screen.findByRole("region", { name: "Citas de hoy y mañana" });
     expect(await within(hoy).findByText("Ana Pérez")).toBeInTheDocument();
     expect(within(hoy).getByText("Sin confirmar")).toBeInTheDocument();
     expect(within(hoy).getByText(/Mañana · 08:00/)).toBeInTheDocument();
-    expect(await screen.findByText("Pedro Soto")).toBeInTheDocument();
-    expect(screen.getByText("90 días sin cita")).toBeInTheDocument();
-    expect(await screen.findByText("Rosa Vega")).toBeInTheDocument();
     expect(within(hoy).getByRole("link", { name: /Ana Pérez/ })).toHaveAttribute("href", "/pacientes/7");
+    expect(screen.queryByRole("region", { name: "En riesgo de abandonar el tratamiento" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Dados de baja de mensajes" })).not.toBeInTheDocument();
   });
 });
 
