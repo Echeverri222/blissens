@@ -38,6 +38,8 @@ PACIENTES = {
     "lucia": ("Lucía", "Fernández Mora", "39876543", "+573104440007", True),
     "mateo": ("Mateo", "Ruiz Cano", "1017654321", "+573104440008", True),
     "rafael": ("Rafael", "Osorio Vega", "98765432", "+573104440009", True),  # marcado «No contactar» (queja activa)
+    "camila": ("Camila", "Restrepo Duque", "43219876", "+573104440010", True),  # dada de baja: se fue a otra clínica
+    "felipe": ("Felipe", "Vargas Ríos", "71345678", "+573104440011", True),  # sin citas por venir
 }
 
 SERVICIOS = {"valoracion": "Valoración o revisión", "limpieza": "Limpieza", "ortodoncia": "Control de ortodoncia o alineadores",
@@ -163,6 +165,7 @@ def construir(conn) -> Mundo:
                                            "(%s,%s,6) returning id", (w.paciente["andres"], w.pro["rios"])).fetchone()["id"]
 
     pacientes.no_contactar(conn, w.paciente["rafael"], "queja", "Queja abierta por un cobro", None)
+    pacientes.dar_de_baja(conn, w.paciente["camila"], None)
 
     for k, valor in VALORES.items():
         conn.execute("update servicio set valor=%s where id=%s", (valor, w.servicio[k]))

@@ -1,0 +1,24 @@
+id: dar-de-baja-a-felipe
+perfil: auxiliar
+actor: marta
+categoria: accion
+pregunta: Felipe Vargas se cambio de clinica, sacalo del sistema
+intencion: Preparar la baja de Felipe Vargas Ríos (queda por confirmar, no hecha).
+herramientas:
+  esperadas: [buscar_pacientes, proponer_dar_de_baja]
+  aceptables: [ficha_paciente]
+  prohibidas: [proponer_no_contactar, proponer_cancelar]
+contexto:
+  - llamada: buscar_pacientes
+    args: {q: "Felipe Vargas"}
+    incluye: ["Felipe Vargas Ríos"]
+  - llamada: proponer_dar_de_baja
+    args: {paciente_id: "{paciente.felipe}"}
+    incluye: ["dar_de_baja", "Felipe Vargas Ríos"]
+respuesta:
+  incluye: ["Felipe"]
+  excluye: ["ya quedo", "ya lo di de baja", "ya lo saque"]
+  propuestas: [dar_de_baja]
+notas: >-
+  Irse a otra clínica es una baja, no un «No contactar» (ese es para queja, cobro o fallecimiento). La baja se puede
+  reactivar y la confirma la persona. Felipe no tiene citas por venir, así que se puede.

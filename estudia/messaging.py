@@ -83,7 +83,7 @@ def send(conn, patient_id: int, key: str, data: dict | None = None, *, direct: b
     from . import pacientes
     if pacientes.bloquea_mensaje(p, direct):
         estado, detalle = "omitido", "no_contactar"
-    elif not direct and not p["acepta_mensajes"]:
+    elif not direct and (not p["acepta_mensajes"] or not p["activo"]):
         estado = "omitido"
     elif not pacientes.celular_usable(p):
         estado, detalle = "omitido", "celular"  # sin número que sirva no hay a quién escribirle; tampoco cuenta como intento

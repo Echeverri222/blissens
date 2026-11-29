@@ -1,5 +1,6 @@
 """Rutas de la auxiliar: pacientes, bandejas, indicadores y sistema. Todas exigen el rol auxiliar."""
 from datetime import date, timedelta
+from typing import Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query
@@ -18,6 +19,7 @@ from .. import (
     pacientes,
     permisos,
     planes,
+    privacidad,
     solicitudes,
 )
 from . import schemas as sc
@@ -39,14 +41,42 @@ def buscar(q: str | None = Query(None, min_length=1), segmento: list[sc.Segmento
            conn=Depends(get_conn), u=Depends(auxiliar)):
     if not q and not segmento:
         raise ApiError(422, "falta_filtro", "Escribe un nombre, documento o celular, o elige un segmento")
-    return bandejas.find_patients(conn, q or "", tuple(segmento), fallecidos, semaforo)
+    # Los dados de baja salen marcados (`activo` en false) para poder reactivarlos desde Agendar.
+    return bandejas.find_patients(conn, q or "", tuple(segmento), fallecidos, semaforo, con_bajas=True)
+
+
+@router.get("/pacientes/directorio", tags=["Pacientes"],
+            summary="Directorio paginado de pacientes con segmentos, estado operativo y progreso",
+            response_model=sc.DirectorioPacientesOut, dependencies=[auditar("listar_pacientes")])
+def directorio(
+    q: str | None = Query(None, max_length=120),
+    segmento: Literal["todos", "alto_valor", "internacional", "deportista", "regular"] = "todos",
+    estado: Literal["todos", "con_cita_proxima", "en_seguimiento", "en_riesgo",
+                    "tratamiento_activo", "finalizado", "sin_tratamiento", "dados_de_baja"] = "todos",
+    profesional_id: int | None = None,
+    orden: Literal["prioridad", "nombre", "dias_sin_cita", "proxima_cita"] = "prioridad",
+    vista: Literal["activos", "bajas"] = "activos",
+    subtipo_baja: Literal["todos", "sistema", "mensajes"] = "todos",
+    semaforo: sc.ColorSemaforo | None = Query(None, description="Solo los de ese color (R5)."),
+    pagina: int = Query(1, ge=1),
+    por_pagina: int = Query(20, ge=1, le=100),
+    conn=Depends(get_conn),
+    u=Depends(auxiliar),
+):
+    return pacientes.listar_directorio(
+        conn, q=q, segmento=segmento, estado=estado, profesional_id=profesional_id,
+        orden=orden, vista=vista, subtipo_baja=subtipo_baja, semaforo_filtro=semaforo, pagina=pagina, por_pagina=por_pagina,
+    )
 
 
 @router.post("/pacientes", tags=["Pacientes"], summary="Crear un paciente (con consentimiento)",
              response_model=sc.PacienteCreado, status_code=201)
 def crear(datos: sc.NuevoPaciente, conn=Depends(get_conn), u=Depends(auxiliar)):
-    return sc.PacienteCreado(paciente_id=pacientes.create(
-        conn, datos.nombres, datos.apellidos, datos.documento, datos.celular, datos.consentimiento))
+    pid = pacientes.create(conn, datos.nombres, datos.apellidos, datos.documento, datos.celular, datos.consentimiento)
+    if datos.internacional or datos.deportista:
+        pacientes.marcar_segmentos(conn, pid, datos.internacional, datos.deportista, u["id"])
+    privacidad.registrar(conn, u["id"], "crear_paciente", pid, None, "POST /api/v1/pacientes")
+    return sc.PacienteCreado(paciente_id=pid)
 
 
 @router.put("/pacientes/{paciente_id}/identificacion", tags=["Pacientes"], response_model=sc.PacienteIdentificado,
@@ -162,6 +192,73 @@ def registrar_abono(paciente_id: int, tratamiento_id: int, datos: sc.Abono, conn
     return sc.PlanOut(**{k: r[k] for k in ("tratamiento_id", "ultimo_abono_en", "caso_id")})
 
 
+@router.post("/pacientes/{paciente_id}/tratamientos", tags=["Pacientes"],
+             summary="Crear un plan de tratamiento para un paciente",
+             response_model=sc.TratamientoActualizadoOut, status_code=201,
+             dependencies=[auditar("crear_tratamiento")])
+def crear_tratamiento(paciente_id: int, datos: sc.NuevoTratamiento, conn=Depends(get_conn), u=Depends(auxiliar)):
+    return pacientes.crear_tratamiento(
+        conn, paciente_id, datos.profesional_id,
+        tipo=datos.tipo, sesiones_previstas=datos.sesiones_previstas,
+    )
+
+
+@router.put("/tratamientos/{tratamiento_id}", tags=["Pacientes"],
+            summary="Actualizar sesiones previstas o estado de un tratamiento",
+            response_model=sc.TratamientoActualizadoOut)
+def editar_tratamiento(tratamiento_id: int, datos: sc.ActualizarTratamiento, conn=Depends(get_conn), u=Depends(auxiliar)):
+    res = pacientes.actualizar_tratamiento(
+        conn, tratamiento_id,
+        sesiones_previstas=datos.sesiones_previstas,
+        actualizar_sesiones="sesiones_previstas" in datos.model_fields_set,
+        estado=datos.estado,
+    )
+    privacidad.registrar(
+        conn, u["id"], "editar_tratamiento", res["paciente_id"], None,
+        "PUT /api/v1/tratamientos/{tratamiento_id}",
+    )
+    return res
+
+
+@router.post("/pacientes/{paciente_id}/baja", tags=["Pacientes"],
+             summary="Dar de baja lógica a un paciente del sistema",
+             description="Saca al paciente de agendas de seguimiento, reasignación de cupos y envíos automáticos sin borrar su historial.",
+             response_model=sc.EstadoActivoPacienteOut)
+def dar_de_baja_paciente(paciente_id: int, conn=Depends(get_conn), u=Depends(auxiliar)):
+    res = pacientes.dar_de_baja(conn, paciente_id, u["id"])
+    if res is None:
+        raise permisos.NoExiste("No existe ese paciente")
+    privacidad.registrar(
+        conn, u["id"], "dar_de_baja_paciente", paciente_id, None,
+        "POST /api/v1/pacientes/{paciente_id}/baja",
+    )
+    return res
+
+
+@router.post("/pacientes/{paciente_id}/reactivar", tags=["Pacientes"],
+             summary="Reactivar un paciente dado de baja del sistema",
+             response_model=sc.EstadoActivoPacienteOut)
+def reactivar_paciente(paciente_id: int, conn=Depends(get_conn), u=Depends(auxiliar)):
+    res = pacientes.reactivar(conn, paciente_id, u["id"])
+    if res is None:
+        raise permisos.NoExiste("No existe ese paciente")
+    privacidad.registrar(
+        conn, u["id"], "reactivar_paciente", paciente_id, None,
+        "POST /api/v1/pacientes/{paciente_id}/reactivar",
+    )
+    return res
+
+
+def _tratamientos_ficha(conn, paciente_id: int, progreso: list[dict]) -> list[dict]:
+    """El progreso de cada tratamiento (sesiones, siguiente etapa) con su plan entregado y último abono (R14)."""
+    plan = {t["id"]: t for t in planes.tratamientos_de(conn, paciente_id)}
+    campos = ("plan_entregado_en", "valor_plan", "ultimo_abono_en")
+    # El siguiente paso del plan es la regla de la bandeja Planes y del asistente (cualquier cita viva futura con ese
+    # profesional), no la `proxima_cita` del progreso, que solo cuenta las citas atribuidas al tratamiento.
+    return [{**t, **{k: plan.get(t["id"], {}).get(k) for k in campos},
+             "siguiente_paso": plan.get(t["id"], {}).get("proxima_cita")} for t in progreso]
+
+
 @router.get("/pacientes/{paciente_id}", tags=["Pacientes"], summary="Ficha completa del paciente",
             response_model=sc.FichaCompleta, dependencies=[auditar("ver_ficha")])
 def ficha(paciente_id: int, conn=Depends(get_conn), u=Depends(auxiliar)):
@@ -171,7 +268,7 @@ def ficha(paciente_id: int, conn=Depends(get_conn), u=Depends(auxiliar)):
     estados = {c["id"]: c["estado"] for c in r["citas"]}
     return sc.FichaCompleta(
         paciente={**r["paciente"], "semaforo": pacientes.semaforo(conn, [paciente_id])[paciente_id]}, familia=familia.resumen(conn, paciente_id),
-        tratamientos=planes.tratamientos_de(conn, paciente_id),
+        tratamientos=_tratamientos_ficha(conn, paciente_id, r["tratamientos"]),
         citas=[{**c, "inicio": inicio(c)} for c in r["citas"]],
         historial=[{**h, "reversible": permisos.puede_revertir(u, h, estados[h["cita_id"]])} for h in r["historial"]],
         casos=[{**c, "intentos": c["intentos"] or []} for c in r["casos"]], mensajes=r["mensajes"])

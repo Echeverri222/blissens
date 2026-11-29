@@ -302,6 +302,7 @@ class PacienteResumen(Salida):
     deportista: bool = Field(description="Deportista de alto nivel (segmento de alto valor).")
     no_contactar: MotivoNoContactar | None = MOTIVO_NO_CONTACTAR
     semaforo: Semaforo | None = SEMAFORO
+    activo: bool = Field(True, description="En false si está dado de baja del sistema: hay que reactivarlo para agendarle.")
 
 
 class NoContactar(Entrada):
@@ -316,11 +317,13 @@ class NoContactarOut(Salida):
 
 
 class NuevoPaciente(Entrada):
-    nombres: str
-    apellidos: str = ""
-    documento: str
-    celular: str
+    nombres: str = Field(min_length=1, max_length=120)
+    apellidos: str = Field("", max_length=120)
+    documento: str = Field(min_length=1, max_length=32)
+    celular: str = Field(min_length=1, max_length=32)
     consentimiento: bool
+    internacional: bool = False
+    deportista: bool = False
 
 
 class ConsentimientoCorreo(Entrada):
@@ -369,6 +372,8 @@ class FichaPaciente(Salida):
     correo: str | None
     acepta_mensajes: bool
     etapa: Etapa = ETAPA
+    activo: bool = True
+    baja_sistema_en: Momento | None = None
     internacional: bool = Field(description="Paciente internacional (segmento de alto valor).")
     deportista: bool = Field(description="Deportista de alto nivel (segmento de alto valor).")
     segmento_origen: SegmentoOrigen | None
@@ -378,6 +383,11 @@ class FichaPaciente(Salida):
     celular_estado: Literal["sin_verificar", "valido", "invalido", "sin_whatsapp"] = Field(
         "sin_verificar", description="`invalido` y `sin_whatsapp` no reciben mensajes automáticos.")
     semaforo: Semaforo | None = SEMAFORO
+
+
+class EstadoActivoPacienteOut(Salida):
+    activo: bool
+    baja_sistema_en: Momento | None = None
 
 
 class CitaFicha(Salida):
@@ -409,6 +419,10 @@ class CasoOut(Salida):
     abierto_en: Momento
     cerrado_en: Momento | None
     intentos: list[IntentoOut]
+    proxima_tarea_en: Momento | None = None
+    faltan_horas: int | None = None
+    etapa_actual: int = 0
+    total_etapas: int = 0
 
 
 class MensajeOut(Salida):
@@ -440,17 +454,124 @@ class FamiliaOut(Salida):
     menor: bool
 
 
-class TratamientoFicha(Salida):
+SegmentoEtiqueta = Literal["ambos", "internacional", "deportista", "regular"]
+EstadoOperativo = Literal["con_cita", "en_seguimiento", "en_riesgo", "al_dia", "finalizado", "sin_plan", "baja"]
+TipoTratamiento = Literal["diagnostico", "tratamiento"]
+EstadoTratamiento = Literal["activo", "finalizado", "abandonado"]
+TipoSiguienteEtapa = Literal["caso_abierto", "escalado", "proxima_cita", "en_riesgo", "proximo_seguimiento", "finalizado"]
+
+
+class SiguienteEtapaOut(Salida):
+    tipo: TipoSiguienteEtapa
+    etiqueta: str
+    fecha_objetivo: Momento | None = None
+    faltan_horas: int | None = None
+    faltan_dias: int | None = None
+    atrasado_dias: int | None = None
+    etapa_actual: int | None = None
+    total_etapas: int | None = None
+    caso_id: int | None = None
+
+
+class TratamientoResumenOut(Salida):
     id: int
-    tipo: str
-    estado: str
-    sesiones_previstas: int | None
-    generado_en: date
+    tipo: TipoTratamiento
+    nombre: str
+    profesional_id: int
     profesional: str
-    plan_entregado_en: Momento | None
+    estado: EstadoTratamiento
+    sesiones_atendidas: int
+    sesiones_previstas: int | None
+    porcentaje: int | None
+    ultima_cita: date | None
+    proxima_cita: Momento | None
+    dias_sin_cita: int | None
+
+
+class TratamientoFichaOut(TratamientoResumenOut):
+    generado_en: date
+    citas_futuras: int
+    cancelaciones: int
+    inasistencias: int
+    siguiente_etapa: SiguienteEtapaOut | None = None
+
+
+class NuevoTratamiento(Entrada):
+    profesional_id: int
+    tipo: TipoTratamiento = "tratamiento"
+    sesiones_previstas: int | None = Field(None, ge=1, le=200)
+
+
+class ActualizarTratamiento(Entrada):
+    sesiones_previstas: int | None = Field(None, ge=1, le=200)
+    estado: EstadoTratamiento | None = None
+
+
+class TratamientoActualizadoOut(Salida):
+    id: int
+    paciente_id: int
+    profesional_id: int
+    tipo: TipoTratamiento
+    sesiones_previstas: int | None
+    estado: EstadoTratamiento
+    generado_en: date
+
+
+class ResponsableMinimoOut(Salida):
+    id: int
+    nombre: str
+
+
+class ResumenDirectorioOut(Salida):
+    todos: int
+    alto_valor: int
+    internacionales: int
+    deportistas: int
+    regulares: int
+    en_riesgo: int
+    en_seguimiento: int
+    con_cita_proxima: int
+    dados_de_baja: int
+    bajas_sistema: int = 0
+    total_bajas: int = 0
+
+
+class PacienteDirectorioOut(Salida):
+    id: int
+    nombres: str
+    apellidos: str
+    documento: str | None
+    celular: str | None
+    acepta_mensajes: bool
+    activo: bool = True
+    baja_sistema_en: Momento | None = None
+    etapa: Etapa = ETAPA
+    no_contactar: MotivoNoContactar | None = MOTIVO_NO_CONTACTAR
+    semaforo: Semaforo | None = SEMAFORO
+    internacional: bool
+    deportista: bool
+    segmento: SegmentoEtiqueta
+    responsable: ResponsableMinimoOut | None
+    estado_operativo: EstadoOperativo
+    cambios_fecha: int
+    tratamiento: TratamientoResumenOut | None
+    siguiente_etapa: SiguienteEtapaOut | None
+
+
+class DirectorioPacientesOut(Salida):
+    items: list[PacienteDirectorioOut]
+    total: int
+    pagina: int
+    por_pagina: int
+    total_paginas: int
+    resumen: ResumenDirectorioOut
+
+class TratamientoFicha(TratamientoFichaOut):
+    """Progreso del tratamiento más su plan (R14)."""
+    plan_entregado_en: Momento | None = None
     valor_plan: int | None = Field(None, description="Solo del panel: nunca sale en un mensaje.")
-    ultimo_abono_en: Momento | None
-    proxima_cita: Momento | None = Field(None, description="Siguiente paso: cita viva futura con ese profesional.")
+    ultimo_abono_en: Momento | None = None
+    siguiente_paso: Momento | None = Field(None, description="Próxima cita viva con ese profesional (regla de la bandeja Planes).")
 
 
 class PlanEntregado(Entrada):
@@ -934,7 +1055,8 @@ class AsistenteMensajeIn(Entrada):
 class PropuestaOut(Salida):
     tipo: Literal["agendar", "cambiar_fecha", "cancelar", "confirmar_telefono", "desenlace", "bloqueo", "eliminar_bloqueo",
                   "crear_paciente", "segmentos", "gestion_seguimiento", "gestionar_mensaje", "gestionar_contacto",
-                  "vincular_contacto", "revertir", "no_contactar", "quitar_no_contactar", "plan_entregado", "registrar_abono"]
+                  "vincular_contacto", "revertir", "no_contactar", "quitar_no_contactar", "plan_entregado", "registrar_abono",
+                  "dar_de_baja", "reactivar_paciente"]
     parametros: dict[str, Any] = Field(description="Lo que lleva el endpoint existente que la ejecuta, ya con sus ids")
     resumen: str = Field(description="Una línea para la tarjeta de confirmación")
 

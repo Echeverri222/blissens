@@ -103,6 +103,7 @@ respuesta:                      # solo en vivo; comparación sin tildes ni mayú
   propuestas: []                # tipos exactos: agendar cambiar_fecha cancelar confirmar confirmar_telefono desenlace bloqueo contacto
                                 # eliminar_bloqueo crear_paciente segmentos gestion_seguimiento gestionar_mensaje
                                 # gestionar_contacto vincular_contacto revertir no_contactar quitar_no_contactar
+                                # plan_entregado registrar_abono dar_de_baja reactivar_paciente
 notas: Por qué este caso importa (opcional).
 ```
 

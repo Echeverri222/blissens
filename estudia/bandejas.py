@@ -35,7 +35,7 @@ def no_confirmadas(conn):
         "select c.id, c.estado, lower(c.rango) as inicio, pr.nombre as profesional, p.id as paciente_id, "
         "p.nombres || ' ' || p.apellidos as paciente, p.celular, c.datos_origen from cita c "
         "join profesional pr on pr.id=c.profesional_id join paciente p on p.id=c.paciente_id "
-        "where c.rango is not null and lower(c.rango) > %s and p.acepta_mensajes and p.no_contactar is null "
+        "where c.rango is not null and lower(c.rango) > %s and p.acepta_mensajes and p.no_contactar is null and p.activo "
         "and (c.estado='no_confirmada' or (c.estado='programada' and lower(c.rango) < %s))",
         (clock.now(conn), fin_de_manana(conn))).fetchall()
     out = []
@@ -64,7 +64,7 @@ def seguimientos(conn):
         "(select count(*) from intento i where i.caso_id=cs.id) as intentos, "
         "(select resultado from intento i where i.caso_id=cs.id order by numero desc limit 1) as ultimo "
         "from caso_seguimiento cs join paciente p on p.id=cs.paciente_id "
-        "where (cs.estado='abierto' or (cs.estado='agotado' and cs.escalado)) and p.no_contactar is null "
+        "where (cs.estado='abierto' or (cs.estado='agotado' and cs.escalado)) and p.no_contactar is null and p.activo "
         "order by cs.escalado desc, (p.internacional or p.deportista) desc, cs.abierto_en").fetchall()
 
 
@@ -131,7 +131,7 @@ def celulares_por_revisar(conn):
 def dados_de_baja(conn):
     return conn.execute(
         "select c.id, lower(c.rango) as inicio, p.id as paciente_id, p.nombres || ' ' || p.apellidos as paciente, p.celular "
-        "from cita c join paciente p on p.id=c.paciente_id where not p.acepta_mensajes and c.estado = any(%s) "
+        "from cita c join paciente p on p.id=c.paciente_id where p.activo and not p.acepta_mensajes and c.estado = any(%s) "
         "and c.rango is not null and lower(c.rango) > %s order by lower(c.rango)", (list(ALIVE), clock.now(conn))).fetchall()
 
 
@@ -163,25 +163,27 @@ SEGMENTOS = ("internacional", "deportista")
 TOPE_BUSQUEDA = 50
 
 
-def find_patients(conn, q: str = "", segmentos: tuple[str, ...] = (), con_fallecidos: bool = False, semaforo: str | None = None):
+def find_patients(conn, q: str = "", segmentos: tuple[str, ...] = (), con_fallecidos: bool = False, semaforo: str | None = None,
+                  con_bajas: bool = False):
     """Pacientes cuyo nombre, apellido, documento o celular contienen CADA palabra de `q`, sin importar tildes ni mayúsculas:
     «laura gomez» encuentra a Laura Gómez Arango (recepción casi nunca escribe tildes). Con `segmentos` se queda con los
     que tienen alguna de esas marcas de alto valor; sin texto, lista a todos los de esos segmentos. Los fallecidos no salen
     (ni para agendar ni para el asistente) salvo con `con_fallecidos`: la ficha se consulta desde Pacientes. Cada fila trae su
-    `semaforo` (R5); con `semaforo` se queda con los de ese color."""
+    `semaforo` (R5); con `semaforo` se queda con los de ese color. Los dados de baja tampoco salen salvo con `con_bajas`
+    (el asistente los necesita para proponer reactivarlos)."""
     palabras = _sin_tildes(q).split()[:6]
     segmentos = tuple(s for s in SEGMENTOS if s in segmentos)
     if not palabras and not segmentos:
         return []
     nombre = f"translate(lower(nombres || ' ' || apellidos), '{CON_TILDE}', '{SIN_TILDE}')"
-    condiciones = [f"({nombre} like %s or documento like %s or celular like %s or lower(correo) like %s)" for _ in palabras]
+    condiciones = ([] if con_bajas else ["activo"]) + [f"({nombre} like %s or documento like %s or celular like %s or lower(correo) like %s)" for _ in palabras]
     if segmentos:
         condiciones.append("(" + " or ".join(segmentos) + ")")
     if not con_fallecidos:
         condiciones.append("no_contactar is distinct from 'fallecido'")
     args = [x for w in palabras for x in (f"%{w}%",) * 4]
-    filas = conn.execute(f"select id, nombres, apellidos, documento, celular, etapa, internacional, deportista, no_contactar from paciente "
-                         f"where {' and '.join(condiciones)} order by apellidos, nombres limit {TOPE_BUSQUEDA if not semaforo else 2000}",
+    filas = conn.execute(f"select id, nombres, apellidos, documento, celular, etapa, internacional, deportista, no_contactar, activo from paciente "
+                         f"where {' and '.join(condiciones) or 'true'} order by apellidos, nombres limit {TOPE_BUSQUEDA if not semaforo else 2000}",
                          args).fetchall()
     colores = pacientes.semaforo(conn, [f["id"] for f in filas])
     filas = [{**f, "semaforo": colores[f["id"]]} for f in filas]
@@ -191,8 +193,64 @@ def find_patients(conn, q: str = "", segmentos: tuple[str, ...] = (), con_fallec
 
 
 def patient_record(conn, patient_id: int) -> dict:
+    from . import followup
+
+    ahora = clock.now(conn)
+    casos_raw = conn.execute(
+        """
+        with intento_agg as (
+            select i.caso_id,
+                   json_agg(
+                       json_build_object('numero', i.numero, 'canal', i.canal, 'resultado', i.resultado,
+                                         'momento', i.momento)
+                       order by i.numero
+                   ) as intentos,
+                   count(*) as intentos_hechos  -- automáticos y llamadas: todos cuentan (R7)
+            from intento i
+            join caso_seguimiento cs2 on cs2.id = i.caso_id
+            where cs2.paciente_id = %s
+            group by i.caso_id
+        ),
+        tarea_agg as (
+            select distinct on ((datos->>'caso_id'))
+                   (datos->>'caso_id') as caso_id_txt,
+                   ejecutar_en as proxima_tarea_en
+            from tarea_programada
+            where estado = 'pendiente'
+              and tipo in ('intento_seguimiento', 'agotar_caso')
+              and (datos->>'caso_id')::bigint in (select id from caso_seguimiento where paciente_id = %s)
+            order by (datos->>'caso_id'), ejecutar_en asc
+        )
+        select cs.*,
+               ia.intentos,
+               coalesce(ia.intentos_hechos, 0) as intentos_hechos,
+               case when cs.estado = 'abierto' then ta.proxima_tarea_en end as proxima_tarea_en
+        from caso_seguimiento cs
+        left join intento_agg ia on ia.caso_id = cs.id
+        left join tarea_agg ta on ta.caso_id_txt = cs.id::text
+        where cs.paciente_id = %s
+        order by cs.abierto_en desc
+        """,
+        (patient_id, patient_id, patient_id),
+    ).fetchall()
+    casos = []
+    for c in casos_raw:
+        row = dict(c)
+        total = followup.max_intentos(conn, row["tipo"])  # cada tipo de caso tiene su cadencia (plan: 2)
+        raw_etapa = int(row.pop("intentos_hechos", 0) or 0)
+        etapa_actual = min(raw_etapa, total) if total > 0 else raw_etapa
+        prox = row["proxima_tarea_en"] if row["estado"] == "abierto" else None
+        faltan_h = max(0, round((prox - ahora).total_seconds() / 3600)) if prox is not None else None
+        casos.append({
+            **row,
+            "proxima_tarea_en": prox,
+            "faltan_horas": faltan_h,
+            "etapa_actual": etapa_actual,
+            "total_etapas": total,
+        })
     return {
         "paciente": conn.execute("select * from paciente where id=%s", (patient_id,)).fetchone(),
+        "tratamientos": pacientes.progreso_tratamientos(conn, patient_id, ahora),
         "citas": conn.execute(
             "select c.id, c.estado, c.dia, c.rango, c.origen, pr.nombre as profesional, s.nombre as servicio from cita c "
             "join profesional pr on pr.id=c.profesional_id join servicio s on s.id=c.servicio_id "
@@ -203,10 +261,7 @@ def patient_record(conn, patient_id: int) -> dict:
             "from historial_estado h join cita c on c.id=h.cita_id left join usuario u on u.id=h.usuario_id "
             "where c.paciente_id=%s order by h.momento desc, h.id desc",
             (patient_id,)).fetchall(),
-        "casos": conn.execute(
-            "select cs.*, (select json_agg(json_build_object('numero', i.numero, 'canal', i.canal, 'resultado', i.resultado, "
-            "'momento', i.momento) order by i.numero) from intento i where i.caso_id=cs.id) as intentos "
-            "from caso_seguimiento cs where cs.paciente_id=%s order by cs.abierto_en desc", (patient_id,)).fetchall(),
+        "casos": casos,
         "mensajes": conn.execute(
             "select * from mensaje where paciente_id=%s and estado_entrega <> 'diferido' order by momento, id",
             (patient_id,)).fetchall(),

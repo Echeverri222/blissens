@@ -2,10 +2,14 @@
 // `ApiError` con `codigo` y `mensaje`, y expone funciones tipadas por recurso.
 import type { CitaEnConflicto } from "./tipos";
 import type {
-  Agenda, Baja, Bloqueo, Cierre, CitaDetalle, Contacto, ConteoBandejas, Desenlace, Profesional, Servicio, Motivo, MotivoAdmin, Horario,
-  EnRiesgo, Espacios, FichaCompleta, FiltrosIndicadores, FilaDimension, MotivoIndicador, NoConfirmada, NuevoBloqueo,
-  Identificacion, NuevoPaciente, PacienteIdentificado, PacienteResumen, NoContactar, NoContactarOut, CelularPorRevisar, PlanSinPaso, PlanOut, PlanEntregado, Abono, PlanesIndicador, ColorSemaforo, NuevoCelular, CelularOut, Segmento, Segmentos, SegmentosOut, PuntoTendencia, Resumen, ResultadoGestion, Seguimiento, Sesion, SinDesenlace,
-  SinInterpretar, Sistema, FaltaRepetida, CitaPerdida, Recordatorios, CeldaDiaHora, ResumenDia, TiempoEntreCitas, CupoLibre, NuevoUsuario, UsuarioAdmin, UsuarioConClave, Rol, Metas, Pendientes, Reagendamiento, AsistenteEstado, AsistenteRespuesta,
+  Abono, ActualizarTratamiento, Agenda, AsistenteEstado, AsistenteRespuesta, Baja, Bloqueo, CeldaDiaHora, CelularOut,
+  CelularPorRevisar, Cierre, CitaDetalle, CitaPerdida, ColorSemaforo, Contacto, ConteoBandejas, CupoLibre, Desenlace,
+  DirectorioPacientes, EnRiesgo, Espacios, EstadoActivoPaciente, FaltaRepetida, FichaCompleta, FilaDimension, FiltrosDirectorio,
+  FiltrosIndicadores, Horario, Identificacion, Metas, Motivo, MotivoAdmin, MotivoIndicador, NoConfirmada, NoContactar,
+  NoContactarOut, NuevoBloqueo, NuevoCelular, NuevoPacienteEntrada, NuevoTratamiento, NuevoUsuario, PacienteIdentificado,
+  PacienteResumen, Pendientes, PlanEntregado, PlanesIndicador, PlanOut, PlanSinPaso, Profesional, PuntoTendencia, Reagendamiento,
+  Recordatorios, ResultadoGestion, Resumen, ResumenDia, Rol, Segmento, Segmentos, SegmentosOut, Seguimiento, Servicio, Sesion,
+  SinDesenlace, SinInterpretar, Sistema, TiempoEntreCitas, TratamientoActualizado, UsuarioAdmin, UsuarioConClave,
 } from "./tipos";
 
 const BASE = "/api/v1";
@@ -99,7 +103,8 @@ export const api = {
   },
   pacientes: {
     buscar: (q: string, segmento?: Segmento, fallecidos?: boolean, semaforo?: ColorSemaforo) => get<PacienteResumen[]>("/pacientes", { q, segmento, fallecidos: fallecidos ? "true" : undefined, semaforo }),
-    crear: (p: NuevoPaciente) => post<{ paciente_id: number }>("/pacientes", p),
+    directorio: (filtros?: FiltrosDirectorio) => get<DirectorioPacientes>("/pacientes/directorio", filtros),
+    crear: (p: NuevoPacienteEntrada) => post<{ paciente_id: number }>("/pacientes", { internacional: false, deportista: false, ...p }),
     ficha: (id: number) => get<FichaCompleta>(`/pacientes/${id}`),
     identificar: (id: number, d: Identificacion) => pedir<PacienteIdentificado>("PUT", `/pacientes/${id}/identificacion`, { cuerpo: d }),
     marcarNoContactar: (id: number, d: NoContactar) => pedir<NoContactarOut>("PUT", `/pacientes/${id}/no-contactar`, { cuerpo: d }),
@@ -109,6 +114,10 @@ export const api = {
     planEntregado: (id: number, tratamientoId: number, d: PlanEntregado) => pedir<PlanOut>("PUT", `/pacientes/${id}/tratamientos/${tratamientoId}/plan-entregado`, { cuerpo: d }),
     registrarAbono: (id: number, tratamientoId: number, d: Abono) => pedir<PlanOut>("PUT", `/pacientes/${id}/tratamientos/${tratamientoId}/abono`, { cuerpo: d }),
     segmentos: (id: number, s: Segmentos) => pedir<SegmentosOut>("PUT", `/pacientes/${id}/segmentos`, { cuerpo: s }),
+    darDeBaja: (id: number) => post<EstadoActivoPaciente>(`/pacientes/${id}/baja`),
+    reactivar: (id: number) => post<EstadoActivoPaciente>(`/pacientes/${id}/reactivar`),
+    crearTratamiento: (id: number, d: NuevoTratamiento) => post<TratamientoActualizado>(`/pacientes/${id}/tratamientos`, d),
+    actualizarTratamiento: (tratamientoId: number, d: ActualizarTratamiento) => pedir<TratamientoActualizado>("PUT", `/tratamientos/${tratamientoId}`, { cuerpo: d }),
   },
   bandejas: {
     conteo: () => get<ConteoBandejas>("/bandejas"),

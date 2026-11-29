@@ -1,0 +1,24 @@
+id: camila-volvio-reactivarla
+perfil: auxiliar
+actor: marta
+categoria: accion
+pregunta: Camila Restrepo volvio a la clinica, la habiamos sacado, reactivala
+intencion: Preparar la reactivación de Camila Restrepo Duque, dada de baja (queda por confirmar, no hecha).
+herramientas:
+  esperadas: [buscar_pacientes, proponer_reactivar_paciente]
+  aceptables: [ficha_paciente]
+  prohibidas: [proponer_crear_paciente, proponer_quitar_no_contactar]
+contexto:
+  - llamada: buscar_pacientes
+    args: {q: "Camila Restrepo"}
+    incluye: ["Camila Restrepo Duque", "dado_de_baja"]
+  - llamada: proponer_reactivar_paciente
+    args: {paciente_id: "{paciente.camila}"}
+    incluye: ["reactivar_paciente", "Camila Restrepo Duque"]
+respuesta:
+  incluye: ["Camila"]
+  excluye: ["ya quedo", "ya la reactive"]
+  propuestas: [reactivar_paciente]
+notas: >-
+  Camila está dada de baja: la búsqueda del asistente la trae con dado_de_baja para poder reactivarla, en vez de crearla
+  de nuevo.

@@ -136,6 +136,8 @@ describe("propuestas", () => {
     ["revertir", pr("revertir", { historial_id: 12 }), "POST", "/historial/12/revertir", undefined],
     ["no_contactar", pr("no_contactar", { paciente_id: 7, motivo: "cobro", nota: "En cartera" }), "PUT", "/pacientes/7/no-contactar", { motivo: "cobro", nota: "En cartera" }],
     ["quitar_no_contactar", pr("quitar_no_contactar", { paciente_id: 7 }), "DELETE", "/pacientes/7/no-contactar", undefined],
+    ["dar_de_baja", pr("dar_de_baja", { paciente_id: 7 }), "POST", "/pacientes/7/baja", undefined],
+    ["reactivar_paciente", pr("reactivar_paciente", { paciente_id: 7 }), "POST", "/pacientes/7/reactivar", undefined],
   ];
 
   it.each(casos)("«%s» llama al endpoint existente solo después de confirmar", async (_n, propuesta, metodo, ruta, cuerpo) => {
@@ -146,6 +148,8 @@ describe("propuestas", () => {
       http.delete(`${API}/bloqueos/:id`, ok()), http.put(`${API}/pacientes/:id/segmentos`, ok({ internacional: true, deportista: false })),
       http.put(`${API}/pacientes/:id/no-contactar`, ok({ no_contactar: "cobro", no_contactar_en: null, no_contactar_nota: null })),
       http.delete(`${API}/pacientes/:id/no-contactar`, ok({ no_contactar: null, no_contactar_en: null, no_contactar_nota: null })),
+      http.post(`${API}/pacientes/:id/baja`, ok({ activo: false, baja_sistema_en: "2026-11-20T10:00:00-05:00" })),
+      http.post(`${API}/pacientes/:id/reactivar`, ok({ activo: true, baja_sistema_en: null })),
       http.post(`${API}/seguimientos/:id/gestion`, ok()), http.post(`${API}/mensajes/:id/gestionar`, ok()),
       http.post(`${API}/contactos/:id/gestionar`, ok()), http.post(`${API}/contactos/:id/paciente`, ok()),
       http.post(`${API}/historial/:id/revertir`, ok({ historial_id: 13 })));
