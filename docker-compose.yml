@@ -15,5 +15,16 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+  # Latencia de red realista hacia la base (make dev-lento): un proxy delante de `db` que añade retraso con toxics.
+  # Solo con el perfil `latencia`: `make db-up` no lo arranca. Proxy en 5434 -> db:5432; API de control en 8474.
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    profiles: ["latencia"]
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5434:5434"
+      - "127.0.0.1:8474:8474"
 volumes:
   estudia_pgdata:

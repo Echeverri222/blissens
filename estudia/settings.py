@@ -45,6 +45,8 @@ ASISTENTE_MODELO_VISITANTE = os.environ.get("ASISTENTE_MODELO_VISITANTE", "") or
 # Dónde corre el modelo: `anthropic` (la API de Claude, con ANTHROPIC_API_KEY) o `bedrock` (Amazon Bedrock, con la región en
 # AWS_REGION y las credenciales de AWS: AWS_BEARER_TOKEN_BEDROCK, o el perfil o las variables de siempre).
 ASISTENTE_PROVEEDOR = os.environ.get("ASISTENTE_PROVEEDOR", "anthropic").strip().lower()
+# `falso`: un modelo de mentira para medir la latencia en local, sin red ni clave (estudia/asistente/falso.py). Nunca en producción.
+ASISTENTE_FALSO_DEMORA_MS = int(os.environ.get("ASISTENTE_FALSO_DEMORA_MS", "4000"))
 AWS_REGION = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION", "")
 
 
@@ -53,5 +55,8 @@ def en_bedrock() -> bool:
 
 
 def asistente_configurado() -> bool:
-    """¿Hay con qué llamar al modelo? Sin esto las rutas del asistente no existen."""
+    """¿Hay con qué llamar al modelo? Sin esto las rutas del asistente no existen. El proveedor `falso` no necesita clave,
+    pero solo cuenta como configurado en local (ni en demo ni en producción)."""
+    if ASISTENTE_PROVEEDOR == "falso":
+        return ENTORNO == "local"
     return bool(AWS_REGION) if en_bedrock() else bool(ANTHROPIC_API_KEY)

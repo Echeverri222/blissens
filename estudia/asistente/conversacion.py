@@ -13,13 +13,15 @@ Reglas que este módulo hace cumplir:
 - Cada turno del asistente se guarda como la lista de bloques que devolvió el modelo y se reenvía sin tocarla.
 - Los límites se cuentan en la base: los mensajes y los tokens de hoy salen de `asistente_mensaje`.
 - Nunca se escribe el texto de las personas en el registro: solo perfil, nombres de herramientas, tokens y duración.
+- La línea del registro desglosa dónde se va el tiempo (`ms_inicio`, `ms_precarga`, `ms_modelo`, `ms_herramientas`, `ms_guardar`)
+  y cuenta las `conexiones` y `consultas` a la base de ese mensaje (`db.medir`): solo números, para medir la latencia.
 """
 import json
 import re
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from datetime import time as hora
 
@@ -33,6 +35,21 @@ TIEMPO_MAXIMO_S = 45.0  # lo que puede tardar un mensaje completo, con todas sus
 BETA_FALLBACKS = "server-side-fallback-2026-07-01"
 # Modelos con reserva del lado del servidor ante un rechazo del clasificador de seguridad (skill claude-api).
 CON_RESERVA = frozenset({"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-fable-5-2"})
+
+
+@dataclass
+class _Fases:
+    """Cuánto tardó cada fase de un mensaje (ms) y lo que abrió en la base; solo para la línea del registro."""
+    medidor: db.Medidor
+    inicio: float = 0.0
+    precarga: float = 0.0
+    modelo: list = field(default_factory=list)
+    herramientas: float = 0.0
+    guardar: float = 0.0
+
+
+def _ms(desde: float) -> float:
+    return round((time.monotonic() - desde) * 1000, 1)
 
 
 @dataclass(frozen=True)
@@ -259,8 +276,13 @@ def _reenviable(contenido: list[dict]) -> list[dict]:
 
 
 def cliente_de_la_api():
-    """El cliente real de la API (una sola instancia). Las pruebas pasan uno falso a `conversar`."""
+    """El cliente real de la API (una sola instancia), o el falso con `ASISTENTE_PROVEEDOR=falso`. Las pruebas pasan uno a `conversar`."""
     global _CLIENTE
+    if settings.ASISTENTE_PROVEEDOR == "falso":  # modelo de mentira para medir en local (no toca la red)
+        from .falso import ClienteFalso
+        if _CLIENTE is None or _CLIENTE[0] != "falso":
+            _CLIENTE = ("falso", ClienteFalso())
+        return _CLIENTE[1]
     llave = (settings.ASISTENTE_PROVEEDOR, settings.AWS_REGION if settings.en_bedrock() else settings.ANTHROPIC_API_KEY)
     if _CLIENTE is None or _CLIENTE[0] != llave:
         import anthropic
@@ -404,6 +426,11 @@ def conversar(actor: Actor, texto: str, conversacion_id: int | None = None, *, c
     - `cliente`: algo con `.beta.messages.create(**kwargs)`; sin él se usa el cliente real de la API.
     - `idioma` (`es` o `en`): el de la página del sitio, para el visitante; va en el contexto y elige la respuesta fija.
     """
+    with db.medir() as medidor:
+        return _conversar(actor, texto, conversacion_id, cliente, idioma, _Fases(medidor))
+
+
+def _conversar(actor: Actor, texto: str, conversacion_id: int | None, cliente, idioma: str | None, fases: _Fases) -> dict:
     aj = _ajustes(actor)
     texto = (texto or "").strip()
     if not texto or len(texto) > aj.largo_mensaje:
@@ -412,6 +439,11 @@ def conversar(actor: Actor, texto: str, conversacion_id: int | None = None, *, c
         raise AsistenteApagado()
     inicio = time.monotonic()
     limite = inicio + TIEMPO_MAXIMO_S
+
+    def corte(motivo: str) -> dict:
+        """Un tope alcanzado: no hay modelo ni turno guardado, pero el mensaje sí abrió la base y deja su línea."""
+        fases.inicio = _ms(inicio)
+        return _terminar(actor, [], 0, 0, inicio, motivo, _respuesta(actor, motivo, conversacion_id, idioma or "es"), None, fases)
 
     # 1. Conexión corta: interruptor, límites, historial y contexto. Se cierra antes de llamar al modelo.
     conn = _conexion(actor)
@@ -424,17 +456,18 @@ def conversar(actor: Actor, texto: str, conversacion_id: int | None = None, *, c
         if _tokens_hoy(conn) >= int(config.get(conn, "asistente_tokens_dia")) or (
                 actor.perfil in PRESUPUESTO_PROPIO
                 and _tokens_hoy(conn, actor.perfil) >= int(config.get(conn, PRESUPUESTO_PROPIO[actor.perfil]))):
-            return _respuesta(actor, "no_disponible", conversacion_id, idioma or "es")
+            return corte("no_disponible")
         if _mensajes_hoy(conn, actor, hogar) >= int(config.get(conn, aj.clave_dia)):
-            return _respuesta(actor, "limite", conversacion_id, idioma or "es")
+            return corte("limite")
         if aj.mensajes_por_conversacion is not None and conversacion_id is not None:
             humanos = sum(1 for f in historial if f["role"] == "user" and f["content"][0].get("type") == "text")
             if humanos >= aj.mensajes_por_conversacion:
-                return _respuesta(actor, "limite", conversacion_id, idioma or "es")
+                return corte("limite")
         marco = _contexto(conn, actor, idioma)
         hoy = clock.now(conn).date()
     finally:
         conn.close()
+        fases.inicio = _ms(inicio)
 
     # 2. El bucle, sin conexión abierta. El texto de un visitante pierde sus datos personales antes de ir al modelo o a la base.
     if actor.perfil == "visitante":
@@ -442,7 +475,9 @@ def conversar(actor: Actor, texto: str, conversacion_id: int | None = None, *, c
     cliente = cliente or cliente_de_la_api()
     entrada = [{"type": "text", "text": marco}, {"type": "text", "text": texto}]
     vistos: list = []
+    t0 = time.monotonic()
     precargado = precarga(actor, hoy, vistos=vistos)
+    fases.precarga = _ms(t0)
     envio = [entrada[0], {"type": "text", "text": precargado}, entrada[1]] if precargado else entrada
     mensajes = historial + [{"role": "user", "content": envio}]
     nuevos: list[tuple] = [("user", entrada, 0, 0)]
@@ -454,7 +489,11 @@ def conversar(actor: Actor, texto: str, conversacion_id: int | None = None, *, c
     try:
         try:
             while True:
-                r = _llamar(ejecutor, cliente, limite, _peticion(actor, aj, mensajes))
+                t0 = time.monotonic()
+                try:
+                    r = _llamar(ejecutor, cliente, limite, _peticion(actor, aj, mensajes))
+                finally:
+                    fases.modelo.append(_ms(t0))
                 u = r.usage
                 entrada_r = ((getattr(u, "input_tokens", 0) or 0) + (getattr(u, "cache_creation_input_tokens", 0) or 0)
                              + (getattr(u, "cache_read_input_tokens", 0) or 0))
@@ -477,37 +516,52 @@ def conversar(actor: Actor, texto: str, conversacion_id: int | None = None, *, c
                 if len(usadas) + len(llamadas) > aj.herramientas_por_mensaje:
                     raise _Fallo("herramientas")
                 resultados = []
-                for b in llamadas:
-                    if time.monotonic() >= limite:
-                        raise _Fallo("tiempo")
-                    usadas.append(b["name"])
-                    salida = ejecutar(actor, b["name"], b.get("input") if isinstance(b.get("input"), dict) else {})
-                    vistos.append(salida)
-                    resultados.append({"type": "tool_result", "tool_use_id": b["id"], "content": json.dumps(salida, ensure_ascii=False),
-                                       **({"is_error": True} if "error" in salida else {})})
+                t0 = time.monotonic()
+                try:  # el tiempo cuenta aunque se corte a mitad: justo esos casos son los que hay que medir
+                    for b in llamadas:
+                        if time.monotonic() >= limite:
+                            raise _Fallo("tiempo")
+                        usadas.append(b["name"])
+                        salida = ejecutar(actor, b["name"], b.get("input") if isinstance(b.get("input"), dict) else {})
+                        vistos.append(salida)
+                        resultados.append({"type": "tool_result", "tool_use_id": b["id"],
+                                           "content": json.dumps(salida, ensure_ascii=False),
+                                           **({"is_error": True} if "error" in salida else {})})
+                finally:
+                    fases.herramientas += _ms(t0)
                 nuevos.append(("user", resultados, 0, 0))
                 mensajes.append({"role": "user", "content": resultados})
                 propuestas += _propuestas_de(resultados)
-            id_guardado = _guardar(actor, conversacion_id, nuevos)
+            t0 = time.monotonic()
+            try:
+                id_guardado = _guardar(actor, conversacion_id, nuevos)
+            finally:
+                fases.guardar = _ms(t0)
         except _Fallo as f:
             _anotar_fallo(actor, conversacion_id, tokens_entrada, tokens_salida)
             return _terminar(actor, usadas, tokens_entrada, tokens_salida, inicio, f"fallo:{f}", _respuesta(actor, "fallo", conversacion_id, idioma or "es"),
-                             cache)
+                             cache, fases)
         except Exception as e:  # no se pudo guardar, o una falla inesperada: tampoco se guarda medio turno
             _anotar_fallo(actor, conversacion_id, tokens_entrada, tokens_salida)
             return _terminar(actor, usadas, tokens_entrada, tokens_salida, inicio, f"error:{type(e).__name__}",
-                             _respuesta(actor, "fallo", conversacion_id, idioma or "es"), cache)
+                             _respuesta(actor, "fallo", conversacion_id, idioma or "es"), cache, fases)
     finally:
         ejecutor.shutdown(wait=False, cancel_futures=True)
     return _terminar(actor, usadas, tokens_entrada, tokens_salida, inicio, "ok",
                      {"conversacion_id": id_guardado, "respuesta": respuesta, "propuestas": propuestas,
-                      "enlaces": enlaces(actor.perfil, respuesta, vistos)}, cache)
+                      "enlaces": enlaces(actor.perfil, respuesta, vistos)}, cache, fases)
 
 
-def _terminar(actor: Actor, usadas, tokens_entrada, tokens_salida, inicio, resultado, salida: dict, cache: dict | None = None) -> dict:
+def _terminar(actor: Actor, usadas, tokens_entrada, tokens_salida, inicio, resultado, salida: dict, cache: dict | None = None,
+              fases: _Fases | None = None) -> dict:
     """Deja una línea en el registro (sin ningún texto de personas) y devuelve la salida. `tokens_entrada` incluye lo leído y
-    lo escrito en el caché, que aparecen aparte: el caché cambia mucho lo que cuesta el mensaje."""
+    lo escrito en el caché, que aparecen aparte: el caché cambia mucho lo que cuesta el mensaje. Con `fases`, también el
+    desglose en ms y las conexiones y consultas del mensaje."""
+    medidas = {} if fases is None else {
+        "ms_inicio": fases.inicio, "ms_precarga": fases.precarga, "ms_modelo": fases.modelo,
+        "ms_herramientas": round(fases.herramientas, 1), "ms_guardar": fases.guardar,
+        "conexiones": fases.medidor.conexiones, "consultas": fases.medidor.consultas}
     logs.evento(evento="asistente", perfil=actor.perfil, negocio=actor.negocio_id, herramientas=usadas,
                 tokens_entrada=tokens_entrada, **(cache or {}), tokens_salida=tokens_salida, resultado=resultado,
-                ms=round((time.monotonic() - inicio) * 1000, 1))
+                ms=round((time.monotonic() - inicio) * 1000, 1), **medidas)
     return salida

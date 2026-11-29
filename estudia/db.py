@@ -4,6 +4,9 @@ El negocio activo (y el usuario) son ajustes de la CONEXIÓN (`app.negocio_id`, 
 seguridad por filas (RLS) leen; el código de dominio no menciona `negocio_id` (PRD #4, D2 y D3). Sin negocio activo,
 las lecturas devuelven cero filas y las escrituras fallan.
 """
+import contextvars
+from contextlib import contextmanager
+
 import psycopg
 from psycopg.rows import dict_row
 
@@ -14,8 +17,45 @@ POR_DEFECTO = object()
 _ids: dict[tuple[str, str], int] = {}
 
 
+class Medidor:
+    """Cuenta las conexiones abiertas y las sentencias ejecutadas mientras está activo (ver `medir`). Solo para instrumentar."""
+    __slots__ = ("conexiones", "consultas")
+
+    def __init__(self):
+        self.conexiones = 0
+        self.consultas = 0
+
+
+_medidor: contextvars.ContextVar[Medidor | None] = contextvars.ContextVar("medidor_db", default=None)
+
+
+@contextmanager
+def medir():
+    """Mide lo que abre y ejecuta ESTE hilo (contexto) dentro del bloque. Lo que corra en otro hilo no se cuenta: el
+    ejecutor del modelo no toca la base, y las herramientas corren en el hilo de quien conversa."""
+    m = Medidor()
+    token = _medidor.set(m)
+    try:
+        yield m
+    finally:
+        _medidor.reset(token)
+
+
+class _CursorMedido(psycopg.Cursor):
+    """Cuenta cada `execute` (también los de `conn.execute`, que pasan por aquí) cuando hay un medidor activo."""
+
+    def execute(self, *args, **kwargs):
+        m = _medidor.get()
+        if m is not None:
+            m.consultas += 1
+        return super().execute(*args, **kwargs)
+
+
 def _abrir(url: str) -> psycopg.Connection:
-    conn = psycopg.connect(url, row_factory=dict_row)
+    m = _medidor.get()
+    if m is not None:
+        m.conexiones += 1
+    conn = psycopg.connect(url, row_factory=dict_row, cursor_factory=_CursorMedido)
     conn.execute("select set_config('timezone', %s, false)", (TZNAME,))
     conn.commit()
     return conn
