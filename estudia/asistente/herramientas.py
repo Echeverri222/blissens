@@ -405,12 +405,13 @@ class BuscarPacientes(Entrada):
         None, description="Solo los pacientes de ese color (el semáforo de la ficha).")
 
 
-@herramienta("buscar_pacientes", "Busca pacientes por nombre, documento, celular o correo. Máximo 10: id, nombre, últimos 4 dígitos del documento, etapa (`prospecto`: escribió desde el sitio y aún no tiene documento; `paciente`), semáforo (`verde`, `amarillo`, `rojo`, `perdido` o `prospecto`) y `no_contactar` si lo tiene marcado. Los fallecidos no salen.",
+@herramienta("buscar_pacientes", "Busca pacientes por nombre, documento, celular o correo. Máximo 10: id, nombre, últimos 4 dígitos del documento, etapa (`prospecto`: escribió desde el sitio y aún no tiene documento; `paciente`), semáforo (`verde`, `amarillo`, `rojo`, `perdido` o `prospecto`) y `no_contactar` si lo tiene marcado. Los dados de baja salen con `dado_de_baja` en true (reactivarlos: `proponer_reactivar_paciente`). Los fallecidos no salen.",
              BuscarPacientes, AUX, LECTURA, auditoria="buscar_paciente")
 def buscar_pacientes(conn, actor, a: BuscarPacientes) -> dict:
-    filas = bandejas.find_patients(conn, a.q, semaforo=a.semaforo)
+    filas = bandejas.find_patients(conn, a.q, semaforo=a.semaforo, con_bajas=True)
     return {"pacientes": [_compacta({"id": f["id"], "nombre": _nombre(f), "documento_ultimos4": _ultimos4(f["documento"]),
-                                     "etapa": f["etapa"], "semaforo": f["semaforo"], "no_contactar": f["no_contactar"]})
+                                     "etapa": f["etapa"], "semaforo": f["semaforo"], "no_contactar": f["no_contactar"],
+                                     "dado_de_baja": not f["activo"] or None})
                           for f in filas[:10]], "hay_mas": len(filas) > 10}
 
 
@@ -419,7 +420,7 @@ class PacienteId(Entrada):
 
 
 @herramienta("ficha_paciente", "Resumen de un paciente: nombre, últimos 4 del documento, etapa (prospecto o paciente), consentimientos, sus últimas 20 citas, "
-             "casos de seguimiento abiertos (con los intentos usados de los que se hacen) y sus últimos 10 mensajes. También el semáforo (`verde`, `amarillo`, `rojo`, `perdido` o `prospecto`), `no_contactar` con su motivo si está marcado y `celular_estado` (`valido`, `sin_verificar`, `invalido` o `sin_whatsapp`; nunca el número). Sin teléfono, correo ni fecha de nacimiento.",
+             "casos de seguimiento abiertos (con los intentos usados de los que se hacen) y sus últimos 10 mensajes. También el semáforo (`verde`, `amarillo`, `rojo`, `perdido` o `prospecto`), `no_contactar` con su motivo si está marcado y `celular_estado` (`valido`, `sin_verificar`, `invalido` o `sin_whatsapp`; nunca el número) y `dado_de_baja` si salió del sistema. Sin teléfono, correo ni fecha de nacimiento.",
              PacienteId, AUX, LECTURA, auditoria="ver_ficha")
 def ficha_paciente(conn, actor, a: PacienteId) -> dict:
     if not conn.execute("select 1 from paciente where id=%s", (a.paciente_id,)).fetchone():
@@ -432,7 +433,7 @@ def ficha_paciente(conn, actor, a: PacienteId) -> dict:
                      "etapa": p["etapa"], "acepta_mensajes": p["acepta_mensajes"], "acepta_correo": p["acepta_correo"],
                      "semaforo": pacientes.semaforo(conn, [p["id"]])[p["id"]],
                      "no_contactar": p["no_contactar"], "celular_estado": p["celular_estado"],
-                     "tiene_celular": bool(p["celular"])},
+                     "tiene_celular": bool(p["celular"]), "dado_de_baja": not p["activo"]},
         "citas": [{"id": c["id"], "estado": c["estado"], "dia": c["dia"], "inicio": _inicio(c), "servicio": c["servicio"],
                    "profesional": c["profesional"]} for c in r["citas"][:20]],
         # Plan entregado, último abono y siguiente paso (cita viva con ese profesional); nunca el valor del plan.
@@ -904,6 +905,34 @@ def proponer_quitar_no_contactar(conn, actor, a: PacienteId) -> dict:
         raise ErrorHerramienta("accion_no_permitida", "Ese paciente no está marcado como «No contactar».")
     return _propuesta("quitar_no_contactar", {"paciente_id": p["id"]},  # `DELETE /pacientes/{id}/no-contactar`
                       f"Quitar la marca «No contactar» a {_nombre(p)}: ya se le podrá contactar.")
+
+
+@herramienta("proponer_dar_de_baja", "Prepara dar de baja a un paciente: sale de las bandejas, los seguimientos y los mensajes "
+             "(sus seguimientos abiertos se anulan); su historia se conserva y se puede reactivar. Si tiene citas por "
+             "venir no se puede: primero se cancelan. No lo da de baja: la persona "
+             "debe confirmar.", PacienteId, ("auxiliar",), PROPUESTA, auditoria="asistente:propuesta")
+def proponer_dar_de_baja(conn, actor, a: PacienteId) -> dict:
+    p = conn.execute("select id, nombres, apellidos, activo from paciente where id=%s", (a.paciente_id,)).fetchone()
+    if p is None:
+        raise permisos.NoExiste("No existe ese paciente")
+    if not p["activo"]:
+        raise ErrorHerramienta("accion_no_permitida", "Ese paciente ya está dado de baja.")
+    if n := pacientes.citas_futuras(conn, p["id"]):
+        raise ErrorHerramienta("accion_no_permitida", f"Tiene {n} cita(s) por venir: hay que cancelarlas antes de darlo de baja.")
+    return _propuesta("dar_de_baja", {"paciente_id": p["id"]},  # `POST /pacientes/{id}/baja`
+                      f"Dar de baja a {_nombre(p)}: sale de las bandejas, los seguimientos y los mensajes. Se puede reactivar.")
+
+
+@herramienta("proponer_reactivar_paciente", "Prepara reactivar a un paciente dado de baja (`dado_de_baja` en `buscar_pacientes`). "
+             "No lo reactiva: la persona debe confirmar.", PacienteId, ("auxiliar",), PROPUESTA, auditoria="asistente:propuesta")
+def proponer_reactivar_paciente(conn, actor, a: PacienteId) -> dict:
+    p = conn.execute("select id, nombres, apellidos, activo from paciente where id=%s", (a.paciente_id,)).fetchone()
+    if p is None:
+        raise permisos.NoExiste("No existe ese paciente")
+    if p["activo"]:
+        raise ErrorHerramienta("accion_no_permitida", "Ese paciente no está dado de baja.")
+    return _propuesta("reactivar_paciente", {"paciente_id": p["id"]},  # `POST /pacientes/{id}/reactivar`
+                      f"Reactivar a {_nombre(p)}: vuelve a la agenda, las bandejas y los mensajes.")
 
 
 class GestionSeguimiento(Entrada):

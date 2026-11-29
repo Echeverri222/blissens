@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from estudia import clock, pacientes, usuarios
+from estudia import agenda, clock, pacientes, usuarios
 from estudia.asistente import CATALOGO, Actor, definiciones_api, ejecutar, herramientas_de
 from estudia.asistente.herramientas import MAX_FILAS_BANDEJA
 from estudia.asistente.mcp import crear_servidor
@@ -61,6 +61,8 @@ MATRIZ = {
     "proponer_revertir": ("", "", "P", "asistente:propuesta", ""),
     "proponer_no_contactar": ("", "", "P", "asistente:propuesta", ""),
     "proponer_quitar_no_contactar": ("", "", "P", "asistente:propuesta", ""),
+    "proponer_dar_de_baja": ("", "", "P", "asistente:propuesta", ""),
+    "proponer_reactivar_paciente": ("", "", "P", "asistente:propuesta", ""),
     "proponer_plan_entregado": ("", "", "P", "asistente:propuesta", ""),
     "proponer_registrar_abono": ("", "", "P", "asistente:propuesta", ""),
     "info_clinica": ("", "", "", None, "L"),
@@ -973,3 +975,23 @@ def test_r26_proponer_no_contactar_y_quitarlo(mundo, conn):
     p = ok(ej(mundo.a_aux, "proponer_quitar_no_contactar", paciente_id=mundo.luis))["propuesta"]
     assert p["tipo"] == "quitar_no_contactar" and p["parametros"] == {"paciente_id": mundo.luis}
     assert codigo(ej(mundo.a_aux, "proponer_quitar_no_contactar", paciente_id=999999)) == "no_existe"
+
+
+def test_proponer_dar_de_baja_y_reactivar(mundo, conn):
+    # Con una cita por venir no se propone: primero se cancela.
+    assert codigo(ej(mundo.a_aux, "proponer_dar_de_baja", paciente_id=mundo.luis)) == "accion_no_permitida"
+    agenda.cancel(conn, mundo.c_luis, "auxiliar", "telefono")
+    conn.commit()
+    p = ok(ej(mundo.a_aux, "proponer_dar_de_baja", paciente_id=mundo.luis))["propuesta"]
+    assert p["tipo"] == "dar_de_baja" and p["parametros"] == {"paciente_id": mundo.luis} and "Luis" in p["resumen"]
+    assert codigo(ej(mundo.a_aux, "proponer_dar_de_baja", paciente_id=999999)) == "no_existe"
+    assert codigo(ej(mundo.a_aux, "proponer_reactivar_paciente", paciente_id=mundo.luis)) == "accion_no_permitida"
+    pacientes.dar_de_baja(conn, mundo.luis, None)
+    conn.commit()
+    assert codigo(ej(mundo.a_aux, "proponer_dar_de_baja", paciente_id=mundo.luis)) == "accion_no_permitida"
+    # La búsqueda del asistente lo sigue trayendo, marcado, para poder reactivarlo; la ficha también lo dice.
+    fila = next(f for f in ok(ej(mundo.a_aux, "buscar_pacientes", q="Luis"))["pacientes"] if f["id"] == mundo.luis)
+    assert fila["dado_de_baja"] is True
+    assert ok(ej(mundo.a_aux, "ficha_paciente", paciente_id=mundo.luis))["paciente"]["dado_de_baja"] is True
+    p = ok(ej(mundo.a_aux, "proponer_reactivar_paciente", paciente_id=mundo.luis))["propuesta"]
+    assert p["tipo"] == "reactivar_paciente" and p["parametros"] == {"paciente_id": mundo.luis}

@@ -124,6 +124,9 @@ lleva de los 3 (intentos e intentos_max); si su resumen dice que es el último i
 - No contactar (queja, cobro jurídico, fallecido u otro): proponer_no_contactar con el paciente_id y el motivo; \
 proponer_quitar_no_contactar para quitar la marca. Pregunta el motivo si no lo dijeron. Al marcarlo, sus seguimientos \
 abiertos se anulan y deja de recibir mensajes.
+- Dar de baja (ya no es paciente de la clínica, se fue a otra, lo pidió): proponer_dar_de_baja con el paciente_id; sale \
+de las bandejas, los seguimientos y los mensajes, y se puede reactivar. Si tiene citas por venir, dilo: hay que cancelarlas antes. Si es por queja, cobro o fallecimiento, es «No contactar», \
+no una baja. Reactivar: buscar_pacientes lo trae con dado_de_baja y proponer_reactivar_paciente.
 - Plan de tratamiento: ficha_paciente trae sus tratamientos (id, plan entregado, último abono, siguiente cita). "Entregué el \
 plan" o "abonó": proponer_plan_entregado o proponer_registrar_abono con paciente_id y tratamiento_id (la fecha solo si no es \
 hoy). "¿Qué planes están sin siguiente paso?": bandeja planes. Nunca des ni preguntes montos de abonos.

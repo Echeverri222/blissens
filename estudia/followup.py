@@ -159,8 +159,8 @@ def decline(conn, caso_id: int, user_id: int | None = None, *, patient_id: int |
             return False
     now = clock.now(conn)
     conn.execute("update intento set resultado='rechazo' where caso_id=%s and resultado is null", (caso_id,))
-    conn.execute("update caso_seguimiento set estado='rechazado', cerrado_en=%s, cerrado_por=%s "
-                 "where id=%s and estado='abierto'", (now, user_id, caso_id))
+    conn.execute("update caso_seguimiento set estado='rechazado', escalado=false, cerrado_en=%s, cerrado_por=%s "
+                 "where id=%s and estado in ('abierto','agotado')", (now, user_id, caso_id))
     return True
 
 
@@ -179,8 +179,8 @@ def register_manual(conn, caso_id: int, resultado: str, detalle: str = "", user_
     if resultado == "rechazo":
         decline(conn, caso_id, user_id)
     elif resultado == "acepto":
-        conn.execute("update caso_seguimiento set estado='reprogramado', cerrado_en=%s, cerrado_por=%s "
-                     "where id=%s and estado='abierto'", (now, user_id, caso_id))
+        conn.execute("update caso_seguimiento set estado='reprogramado', escalado=false, cerrado_en=%s, cerrado_por=%s "
+                     "where id=%s and estado in ('abierto','agotado')", (now, user_id, caso_id))
 
 
 def resolve_on_booking(conn, patient_id: int, new_cita_id: int) -> None:

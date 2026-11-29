@@ -3,7 +3,14 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { montar } from "@/pruebas/montar";
-import { AUX, ESP, agenda, cita, detalle, enviadas, error, registrar, servidor } from "@/pruebas/servidor";
+import type { PacienteDirectorio } from "@/api/tipos";
+import { AUX, ESP, agenda, cita, detalle, directorio, enviadas, error, registrar, servidor } from "@/pruebas/servidor";
+
+const filaDirectorio = (o: Partial<PacienteDirectorio>): PacienteDirectorio => ({
+  id: 1, nombres: "Ana", apellidos: "Ruiz", documento: "123", celular: null, acepta_mensajes: true, activo: true, baja_sistema_en: null,
+  etapa: "paciente", no_contactar: null, semaforo: "verde", internacional: false, deportista: false, segmento: "regular",
+  responsable: null, estado_operativo: "sin_plan", cambios_fecha: 0, tratamiento: null, siguiente_etapa: null, ...o,
+});
 
 const API = "*/api/v1";
 const ok = (extra: object = {}) => async ({ request }: { request: Request }) => { await registrar(request); return HttpResponse.json({ ok: true, ...extra }); };
@@ -271,31 +278,28 @@ describe("agendar", () => {
     await waitFor(() => expect(cuerpo).toMatchObject({ paciente_id: 7, servicio_id: 1, duracion_min: 90 }));
   });
 
-  it("filtra pacientes por segmento sin escribir nada", async () => {
-    const pedidas: string[] = [];
-    servidor.use(http.get(`${API}/pacientes`, ({ request }) => {
-      pedidas.push(new URL(request.url).search);
-      return HttpResponse.json([{ id: 9, nombres: "Vera", apellidos: "Díaz", documento: "123", celular: null, etapa: "paciente", internacional: false, deportista: true }]);
+  it("filtra el directorio por segmento sin escribir nada", async () => {
+    const pedidas: URLSearchParams[] = [];
+    servidor.use(http.get(`${API}/pacientes/directorio`, ({ request }) => {
+      pedidas.push(new URL(request.url).searchParams);
+      return HttpResponse.json(directorio([filaDirectorio({ id: 9, nombres: "Vera", apellidos: "Díaz", deportista: true, segmento: "deportista" })]));
     }));
     montar("/pacientes", AUX);
-    await userEvent.click(await screen.findByRole("button", { name: "Deportistas" }));
-    expect(screen.getByRole("button", { name: "Deportistas" })).toHaveAttribute("aria-pressed", "true");
-    expect(await screen.findByRole("button", { name: /Vera Díaz/ })).toHaveTextContent("Deportista");
-    expect(pedidas).toEqual(["?segmento=deportista"]);
+    await userEvent.click(await screen.findByRole("button", { name: /^Deportista/ }));
+    expect(screen.getByRole("button", { name: /^Deportista/ })).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(pedidas.at(-1)?.get("segmento")).toBe("deportista"));
   });
 
-  it("muestra el semáforo con su texto y filtra por estado", async () => {
-    const pedidas: string[] = [];
-    servidor.use(http.get(`${API}/pacientes`, ({ request }) => {
-      pedidas.push(new URL(request.url).search);
-      return HttpResponse.json([{ id: 9, nombres: "Vera", apellidos: "Díaz", documento: "123", celular: null, etapa: "paciente", internacional: false, deportista: false, semaforo: "rojo" }]);
+  it("muestra el semáforo con su texto y filtra por color", async () => {
+    const pedidas: URLSearchParams[] = [];
+    servidor.use(http.get(`${API}/pacientes/directorio`, ({ request }) => {
+      pedidas.push(new URL(request.url).searchParams);
+      return HttpResponse.json(directorio([filaDirectorio({ id: 9, nombres: "Vera", apellidos: "Díaz", semaforo: "rojo" })]));
     }));
     montar("/pacientes", AUX);
-    await userEvent.selectOptions(await screen.findByLabelText("Estado"), "rojo");
-    await userEvent.type(screen.getByLabelText(/Buscar por nombre/), "vera");
-    await userEvent.click(screen.getByRole("button", { name: "Buscar" }));
-    expect(await screen.findByRole("button", { name: /Vera Díaz/ })).toHaveTextContent("Sin reagendar");
-    expect(pedidas.at(-1)).toContain("semaforo=rojo");
+    await userEvent.selectOptions(await screen.findByLabelText("Semáforo"), "rojo");
+    expect((await screen.findAllByText("Sin reagendar")).length).toBeGreaterThan(0);
+    await waitFor(() => expect(pedidas.at(-1)?.get("semaforo")).toBe("rojo"));
   });
 
   it("no pone el texto de búsqueda en la dirección", async () => {
@@ -403,6 +407,16 @@ describe("plan de tratamiento en la ficha", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Sí, registrar" }));
     await waitFor(() => expect(enviadas[0]).toMatchObject({ ruta: "/api/v1/pacientes/7/tratamientos/5/plan-entregado", cuerpo: { valor_plan: 1500000 } }));
   });
+  it("el siguiente paso del plan es el de la bandeja Planes, no la próxima cita del progreso", async () => {
+    servidor.use(
+      http.get(`${API}/pacientes/7`, () => HttpResponse.json({
+        paciente: { id: 7, nombres: "Ana", apellidos: "Pérez", documento: "123", celular: "+573001112233", correo: null, acepta_mensajes: true,
+          etapa: "paciente", internacional: false, deportista: false, segmento_origen: null },
+        familia: { responsable: null, familiares: [] }, citas: [], historial: [], casos: [], mensajes: [],
+        tratamientos: [{ ...TRATAMIENTO, plan_entregado_en: "2026-11-02T10:00:00-05:00", proxima_cita: null, siguiente_paso: "2026-11-25T09:00:00-05:00" }] })));
+    montar("/pacientes/7", AUX);
+    expect(await screen.findByText(/Siguiente paso: /)).not.toHaveTextContent("ninguno");
+  });
 });
 
 describe("prospectos", () => {
@@ -411,13 +425,13 @@ describe("prospectos", () => {
       etapa: "prospecto", internacional: true, deportista: false, segmento_origen: "sitio_web" },
     familia: { responsable: null, familiares: [] }, citas: [], tratamientos: [], historial: [], casos: [], mensajes: [],
   };
-  it("se ve como prospecto en la búsqueda", async () => {
-    servidor.use(
-      http.get(`${API}/pacientes`, () => HttpResponse.json([{ id: 8, nombres: "Jane Doe", apellidos: "", documento: null, celular: null, etapa: "prospecto", internacional: true, deportista: false }])));
+  it("se ve como prospecto en el directorio", async () => {
+    servidor.use(http.get(`${API}/pacientes/directorio`, () => HttpResponse.json(directorio([
+      filaDirectorio({ id: 8, nombres: "Jane Doe", apellidos: "", documento: null, etapa: "prospecto", semaforo: "prospecto", internacional: true, segmento: "internacional" })]))));
     montar("/pacientes", AUX);
-    await userEvent.type(await screen.findByLabelText(/Buscar por nombre/), "jane");
-    await userEvent.click(screen.getByRole("button", { name: "Buscar" }));
-    expect(await screen.findByRole("button", { name: /Jane Doe/ })).toHaveTextContent("Prospecto");
+    expect((await screen.findAllByTitle(/aún no tiene documento/))[0]).toHaveTextContent("Prospecto");
+    // A un prospecto no se le agenda desde el directorio: primero se pasa a paciente en su ficha.
+    expect(screen.queryByRole("link", { name: "Agendar" })).not.toBeInTheDocument();
   });
   it("la ficha no ofrece agendar y la recepción le registra el documento", async () => {
     servidor.use(
@@ -444,20 +458,18 @@ describe("prospectos", () => {
 });
 
 describe("pacientes precargados", () => {
-  it("muestra sin buscar las citas de hoy y mañana, los pacientes en riesgo y los dados de baja", async () => {
+  it("muestra sin buscar las citas de hoy y mañana encima del directorio principal y sin listas simples duplicadas", async () => {
     servidor.use(
       http.get(`${API}/agenda`, () => HttpResponse.json(agenda([cita({ estado: "no_confirmada" }), cita({ id: 11, dia: "2026-11-17", inicio: "2026-11-17T08:00:00-05:00", paciente_id: 9, paciente: "Marta Ruiz" })]))),
-      http.get(`${API}/bandejas/en-riesgo`, () => HttpResponse.json([{ tratamiento_id: 3, paciente_id: 12, paciente: "Pedro Soto", ultima_cita: "2026-08-01", dias_sin_cita: 90, caso_id: null }])),
-      http.get(`${API}/bandejas/dados-de-baja`, () => HttpResponse.json([{ cita_id: 20, inicio: "2026-11-18T09:00:00-05:00", paciente_id: 13, paciente: "Rosa Vega", celular: "+573001110000", profesional: "Dra. Uno", id: 20, fin: "2026-11-18T10:00:00-05:00", estado: "programada" }])));
+    );
     montar("/pacientes", AUX);
     const hoy = await screen.findByRole("region", { name: "Citas de hoy y mañana" });
     expect(await within(hoy).findByText("Ana Pérez")).toBeInTheDocument();
     expect(within(hoy).getByText("Sin confirmar")).toBeInTheDocument();
     expect(within(hoy).getByText(/Mañana · 08:00/)).toBeInTheDocument();
-    expect(await screen.findByText("Pedro Soto")).toBeInTheDocument();
-    expect(screen.getByText("90 días sin cita")).toBeInTheDocument();
-    expect(await screen.findByText("Rosa Vega")).toBeInTheDocument();
     expect(within(hoy).getByRole("link", { name: /Ana Pérez/ })).toHaveAttribute("href", "/pacientes/7");
+    expect(screen.queryByRole("region", { name: "En riesgo de abandonar el tratamiento" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Dados de baja de mensajes" })).not.toBeInTheDocument();
   });
 });
 

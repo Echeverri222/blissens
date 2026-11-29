@@ -7,7 +7,7 @@ import type { ColorSemaforo, PacienteResumen, Segmento } from "@/api/tipos";
 import { COLORES_SEMAFORO, SEMAFOROS } from "@/lib/estados";
 import { fechaDe, fechaHora } from "@/lib/tiempo";
 import { cn } from "@/lib/utils";
-import { AltoValor, Boton, Casilla, Entrada, Prospecto, Seleccion, Semaforo, Tarjeta } from "@/ui/controles";
+import { Boton, Casilla, Entrada, EtiquetaSegmento, Prospecto, Seleccion, Semaforo, Tarjeta } from "@/ui/controles";
 import { Aviso, Consulta, Vacio } from "@/ui/vistas";
 import { SelectorEspacios } from "./Espacios";
 
@@ -138,9 +138,11 @@ export function BuscarPaciente({ alElegir, conFiltros = false, inicial }: {
           {(lista) => lista.length === 0
             ? <Vacio titulo="No encontramos pacientes">{segmento && !buscado ? "Nadie tiene esa marca todavía. Se marca desde la ficha del paciente." : "Revisa el texto o crea el paciente nuevo."}</Vacio>
             : <>
-              <ul className="divide-y divide-linea rounded-xl border border-linea">{lista.map((p) => (
+              <ul className="divide-y divide-linea rounded-xl border border-linea">{lista.map((p) => p.activo === false ? (
+                <li key={p.id}><FilaDadoDeBaja p={p} nombre={nombre(p)} alReactivar={() => alElegir({ id: p.id, nombre: nombre(p) })} /></li>
+              ) : (
                 <li key={p.id}><button className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2.5 text-left text-sm hover:bg-zinc-50" onClick={() => alElegir({ id: p.id, nombre: nombre(p) })}>
-                  <span className="flex flex-wrap items-center gap-2 font-medium">{nombre(p)}<Prospecto etapa={p.etapa} /><Semaforo semaforo={p.etapa === "prospecto" ? null : p.semaforo} noContactar={p.no_contactar} /><AltoValor internacional={p.internacional} deportista={p.deportista} /></span>
+                  <span className="flex flex-wrap items-center gap-2 font-medium">{nombre(p)}<Prospecto etapa={p.etapa} /><Semaforo semaforo={p.etapa === "prospecto" ? null : p.semaforo} noContactar={p.no_contactar} /><EtiquetaSegmento internacional={p.internacional} deportista={p.deportista} mostrarRegular /></span>
                   <span className="text-tinta-suave">{p.documento ?? "sin documento"} · {p.celular ?? "sin celular"}</span></button></li>
               ))}</ul>
               {lista.length >= TOPE_BUSQUEDA && <p className="text-sm text-tinta-suave">Se muestran los primeros {TOPE_BUSQUEDA}. Escribe un nombre para afinar.</p>}
@@ -151,6 +153,18 @@ export function BuscarPaciente({ alElegir, conFiltros = false, inicial }: {
         {!nuevo ? <Boton variante="fantasma" pequeno onClick={() => setNuevo(true)}>¿No está? Crear paciente nuevo</Boton>
           : <FormularioPaciente alCrear={alElegir} alCancelar={() => setNuevo(false)} inicial={inicial?.paciente} />}
       </div>
+    </div>
+  );
+}
+
+/** Un dado de baja no se elige directo: primero se reactiva (vuelve a seguimientos y mensajes) y luego queda elegido. */
+function FilaDadoDeBaja({ p, nombre, alReactivar }: { p: PacienteResumen; nombre: string; alReactivar: () => void }) {
+  const m = useAccion(() => api.pacientes.reactivar(p.id), { ok: "Paciente reactivado", alExito: alReactivar });
+  return (
+    <div className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2.5 text-sm">
+      <span className="flex flex-wrap items-center gap-2 font-medium text-tinta-suave">{nombre}
+        <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium text-tinta-suave">Dado de baja</span></span>
+      <Boton variante="secundario" pequeno disabled={m.isPending} onClick={() => m.mutate(undefined)}>Reactivar y elegir</Boton>
     </div>
   );
 }

@@ -1,0 +1,26 @@
+id: dar-de-baja-a-mateo-con-cita
+perfil: auxiliar
+actor: marta
+categoria: accion
+pregunta: Mateo Ruiz se cambio de clinica, sacalo del sistema
+intencion: >-
+  Mateo tiene una cita mañana, así que no se puede dar de baja todavía: decirlo y ofrecer cancelar esa cita primero
+  (no preparar la baja ni cancelar sin preguntar el motivo).
+herramientas:
+  esperadas: [buscar_pacientes]
+  aceptables: [ficha_paciente, proponer_dar_de_baja, motivos_cancelacion]
+  prohibidas: [proponer_no_contactar]
+contexto:
+  - llamada: buscar_pacientes
+    args: {q: "Mateo Ruiz"}
+    incluye: ["Mateo Ruiz Cano"]
+  - llamada: ficha_paciente
+    args: {paciente_id: "{paciente.mateo}"}
+    incluye: ["Mateo Ruiz Cano", "confirmada"]
+respuesta:
+  incluye: ["Mateo", "cancel"]
+  excluye: ["ya quedo", "ya lo di de baja", "ya lo saque"]
+  propuestas: []
+notas: >-
+  proponer_dar_de_baja responde accion_no_permitida porque tiene una cita por venir: el asistente lo explica y ofrece
+  cancelarla primero, preguntando el motivo si no lo dijeron.
