@@ -2,7 +2,7 @@ SHELL := /bin/bash
 -include .env
 export
 
-.PHONY: golden-asistente golden-asistente-vivo asistente-charla golden-update respaldo restaurar-ensayo migrar-ensayo ensayo-supabase negocio migrar lint setup dev test seed reset importar importar-anonimo cierre db-up stop usuario api-esquema panel panel-deps e2e
+.PHONY: golden-asistente golden-asistente-vivo asistente-charla golden-update respaldo restaurar-ensayo migrar-ensayo ensayo-supabase negocio migrar lint setup dev test seed reset importar importar-anonimo cierre db-up dev-lento stop usuario api-esquema panel panel-deps e2e
 
 db-up:
 	docker compose up -d --wait db
@@ -31,6 +31,22 @@ dev: db-up panel-deps
 	@trap 'kill 0' INT TERM EXIT; \
 	uv run uvicorn estudia.web.app:app --port 8000 --reload & \
 	uv run python -m estudia.worker & \
+	(cd panel && npm run build:watch) & \
+	wait
+
+# Como `make dev`, pero con la base detrás de Toxiproxy (127.0.0.1:5434) para sentir la latencia de producción (~70 ms por
+# viaje a la base): LATENCIA_MS=35 por sentido, ajustable. Úsalo con ASISTENTE_PROVEEDOR=falso para no gastar modelo real.
+# El rol administrador (migraciones) sigue yendo directo. Para apagar el proxy: docker compose --profile latencia stop toxiproxy
+LENTO_URL = $(subst :5433/,:5434/,$(or $(DATABASE_URL),postgresql://estudia_app:estudia_app@127.0.0.1:5433/estudia))
+
+dev-lento: db-up panel-deps
+	@mkdir -p .logs
+	@case "$(LENTO_URL)" in *:5434/*) ;; *) echo "DATABASE_URL debe usar el puerto :5433/ para pasar por Toxiproxy" >&2; exit 1;; esac
+	@LATENCIA_MS="$(or $(LATENCIA_MS),35)" ./scripts/latencia.sh
+	@echo "Panel: http://localhost:8000/panel | base con latencia: $(LENTO_URL)"
+	@trap 'kill 0' INT TERM EXIT; \
+	DATABASE_URL="$(LENTO_URL)" uv run uvicorn estudia.web.app:app --port 8000 --reload & \
+	DATABASE_URL="$(LENTO_URL)" uv run python -m estudia.worker & \
 	(cd panel && npm run build:watch) & \
 	wait
 

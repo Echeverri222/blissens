@@ -154,6 +154,16 @@ los pasos, herramientas y datos de agendar, cambiar fecha, cancelar, confirmar, 
 Topes por negocio (`make negocio ARGS="config ..."`): `asistente_mensajes_dia_usuario` (200), `asistente_mensajes_dia_paciente`
 (20 por hogar), `asistente_tokens_dia` (2 000 000) y `retencion_asistente_dias` (30).
 
+**Medir la latencia sin gastar modelo.** `ASISTENTE_PROVEEDOR=falso` (en `.env`, solo local; en producción se niega) pone
+un modelo de mentira (`estudia/asistente/falso.py`) que espera `ASISTENTE_FALSO_DEMORA_MS` (4000) y responde un texto fijo
+(con «agenda» en el mensaje llama primero `agenda`; con «busca» o «paciente», `buscar_pacientes`); no necesita clave. Además simula el caché de prompts
+de Anthropic y lo informa en `cache_leidos`/`cache_escritos`. `make dev-lento` arranca lo mismo que `make dev` pero con la
+base detrás de Toxiproxy (127.0.0.1:5434, perfil `latencia` de docker-compose): `LATENCIA_MS` (35) por sentido, unos 70 ms
+de ida y vuelta como Render hacia Supabase. `uv run python scripts/medir_asistente.py [N] [--demora-ms 200] [--url ...]`
+pasa N mensajes por `conversar()` y da p50/p95 de cada fase (`ms_inicio`, `ms_precarga`, `ms_modelo`, `ms_herramientas`,
+`ms_guardar`, también en la línea `evento="asistente"` del registro) y las conexiones y consultas por mensaje; requiere
+`asistente_equipo` encendido y escribe en la base de `DATABASE_URL`, así que solo con la local.
+
 **Servidor MCP local.** `.mcp.json` registra `uv run python -m estudia.asistente.mcp` para una sesión de Claude Code abierta en
 el repositorio: da las herramientas del perfil `operador` (las de lectura, `esquema` y `consulta_sql`, que solo acepta `select`) sobre la base
 local. Solo arranca con `ENTORNO=local`.
