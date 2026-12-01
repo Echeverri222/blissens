@@ -47,14 +47,21 @@ def no_confirmadas(conn):
 
 
 def resumen_dia(conn) -> dict:
-    """Los cuatro contadores de la franja superior de la agenda de la auxiliar."""
+    """Los cuatro contadores de la franja superior de la agenda de la auxiliar. Cuenta en la base en UNA consulta (antes traía
+    las tres listas completas para medirles el largo); las condiciones son las de `no_confirmadas`, `sin_interpretar` y
+    `sin_desenlace`."""
     ahora = clock.now(conn)
-    limite = fin_de_manana(conn)
-    return {
-        "citas_hoy": conn.execute("select count(*) as n from cita where dia=%s and estado = any(%s)",
-                                  (ahora.date(), list(ALIVE))).fetchone()["n"],
-        "sin_confirmar": sum(1 for r in no_confirmadas(conn) if r["inicio"] < limite),
-        "mensajes": len(sin_interpretar(conn)), "por_cerrar": len(sin_desenlace(conn))}
+    r = conn.execute(
+        "select (select count(*) from cita where dia=%(hoy)s and estado = any(%(alive)s)) as citas_hoy, "
+        "(select count(*) from cita c join paciente p on p.id=c.paciente_id "
+        " where c.rango is not null and lower(c.rango) > %(ahora)s and lower(c.rango) < %(limite)s "
+        " and p.acepta_mensajes and p.no_contactar is null and p.activo and c.estado in ('no_confirmada','programada')) as sin_confirmar, "
+        "(select count(*) from mensaje m join paciente p on p.id=m.paciente_id "
+        " where m.direccion='entrante' and not m.gestionado) as mensajes, "
+        "(select count(*) from cita c join paciente p on p.id=c.paciente_id "
+        " where c.estado = any(%(alive)s) and c.rango is not null and upper(c.rango) < %(ahora)s) as por_cerrar",
+        {"hoy": ahora.date(), "alive": list(ALIVE), "ahora": ahora, "limite": fin_de_manana(conn)}).fetchone()
+    return {"citas_hoy": r["citas_hoy"], "sin_confirmar": r["sin_confirmar"], "mensajes": r["mensajes"], "por_cerrar": r["por_cerrar"]}
 
 
 def seguimientos(conn):

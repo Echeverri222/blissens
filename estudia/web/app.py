@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, FastAPI, File, Form, Header, HTTPExcepti
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 
 from .. import (
     agenda,
@@ -901,7 +902,7 @@ def burbujas(request: Request, patient_id: int, conn=Depends(conn_simulador)):
 def boton(request: Request, paciente: int = Form(...), boton: str = Form(...), conn=Depends(conn_simulador)):
     messaging.receive(conn, paciente, button_id=boton)
     conn.commit()
-    tasks.cycle()
+    tasks.cycle(conn)  # con la conexión de la petición: pedir otra mientras se retiene esta bloquea el pool (ADR 0011)
     return RedirectResponse(f"/simulador?paciente={paciente}", status_code=303)
 
 
@@ -928,7 +929,7 @@ def reloj(request: Request, accion: str = Form(...), paciente: int | None = Form
     elif accion == "real":
         clock.reset(conn)
     conn.commit()
-    tasks.cycle()
+    tasks.cycle(conn)  # ver `boton`
     return RedirectResponse(f"/simulador?paciente={paciente}" if paciente else "/simulador", status_code=303)
 
 
@@ -941,7 +942,6 @@ MAX_CUERPO_WEBHOOK = 256 * 1024
 async def webhook_canal(tipo: str, request: Request):
     """Entrada de mensajes de un proveedor: se resuelve el negocio por el canal, se verifica la firma con el secreto
     de ESE canal, se fija el contexto y se procesa como cualquier mensaje entrante (sin repetir reenvíos)."""
-    from ..pacientes import normalizar_celular
     a = canales.adaptador(tipo)
     if a is None:
         raise HTTPException(404, "Canal desconocido")
@@ -959,6 +959,13 @@ async def webhook_canal(tipo: str, request: Request):
     if cuerpo is None:
         raise HTTPException(404, "Canal desconocido")
     id_canal = a.identificar(cuerpo)
+    # Tomar la conexión del pool puede esperar (hasta DB_POOL_ESPERA_S): fuera del bucle de eventos, o con el pool lleno se congelaría
+    # el servidor entero y las conexiones que otras peticiones deben devolver nunca se devolverían.
+    return await run_in_threadpool(_procesar_webhook, tipo, a, id_canal, cuerpo, crudo, request.headers)
+
+
+def _procesar_webhook(tipo: str, a, id_canal, cuerpo, crudo: bytes, cabeceras) -> dict:
+    from ..pacientes import normalizar_celular
     conn = db.connect(negocio=None)
     try:
         nid = conn.execute("select negocio_de_canal(%s,%s) n", (tipo, id_canal)).fetchone()["n"] if id_canal else None
@@ -967,7 +974,7 @@ async def webhook_canal(tipo: str, request: Request):
         db.fijar(conn, nid)
         canal = conn.execute("select * from canal_negocio where tipo=%s and id_externo=%s and activo", (tipo, id_canal)).fetchone()
         secreto = canales.secreto_de(canal) if canal else None
-        if not secreto or not a.verificar(crudo, request.headers, secreto):
+        if not secreto or not a.verificar(crudo, cabeceras, secreto):
             raise HTTPException(401, "Firma inválida")
         ent = a.traducir(cuerpo)
         if ent is None:

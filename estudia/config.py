@@ -73,6 +73,13 @@ def get(conn, key):
     return row["valor"] if row else DEFAULTS[key]
 
 
+def get_varios(conn, *keys) -> dict:
+    """Varias claves en una sola consulta (cada `get` es un viaje a la base)."""
+    filas = {r["clave"]: r["valor"] for r in conn.execute(
+        "select clave, valor from configuracion where clave = any(%s)", (list(keys),)).fetchall()}
+    return {k: filas[k] if k in filas else DEFAULTS[k] for k in keys}
+
+
 def set_(conn, key, value):
     conn.execute(
         "insert into configuracion(clave, valor) values (%s, %s) "

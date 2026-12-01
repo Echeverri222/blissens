@@ -21,6 +21,12 @@ def advance(delta: timedelta) -> None:
 
 def tz(conn) -> ZoneInfo:
     """Zona horaria del negocio activo (la de la sesión de la base); `TZ` es el valor por defecto del producto."""
+    zona = getattr(conn, "_zona", None)  # la dejó `db.fijar`: ahorra una ida a la base por cada `now`
+    if zona:
+        try:
+            return ZoneInfo(zona)
+        except Exception:
+            return TZ
     try:
         return ZoneInfo(conn.execute("select current_setting('TimeZone') z").fetchone()["z"])
     except Exception:

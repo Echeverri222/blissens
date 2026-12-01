@@ -129,8 +129,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         actor = actor_de(conn, negocio_id, a.perfil, a.usuario, a.paciente)
         if a.contexto:  # lo mismo que abre cada mensaje en el asistente: <contexto> y <precargado>
+            db.fijar(conn, actor.negocio_id, actor.usuario_id)  # con el usuario del actor, como en producción (RLS lo lee)
             print(_contexto(conn, actor))
-            print(precarga(actor, clock.now(conn).date()))
+            print(precarga(actor, clock.now(conn).date(), conexion=conn))
             return 0
         instrucciones = instrucciones_de(conn, actor)
     except SinActor as e:

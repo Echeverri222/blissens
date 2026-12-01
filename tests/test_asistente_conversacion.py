@@ -150,9 +150,9 @@ def test_la_hora_y_el_nombre_viajan_en_el_turno_del_usuario_y_nunca_en_el_sistem
     assert "lunes 2026-11-16 08:00" in primero[0]["text"] and "Blissens" in primero[0]["text"]
     assert primero[1]["text"].startswith("<precargado>") and primero[-1] == texto("Hola")
     for perfil, instruccion in INSTRUCCIONES.items():  # fijas: nada que cambie entre peticiones
-        assert instruccion == p["system"] or perfil != "auxiliar"
+        assert instruccion == p["system"][0]["text"] or perfil != "auxiliar"
         assert "2026" not in instruccion and "Blissens" not in instruccion and "Marta" not in instruccion
-    assert p["system"] == INSTRUCCIONES["auxiliar"]
+    assert p["system"][0]["text"] == INSTRUCCIONES["auxiliar"]
 
 
 def test_el_mensaje_actual_lleva_lo_precargado_y_el_historial_lo_guarda_sin_el(mundo, conn):
@@ -227,7 +227,9 @@ def test_una_conversacion_continua_reenvia_los_turnos_anteriores_sin_cambiarlos(
     r2 = conversar(mundo.aux, "Dos", r1["conversacion_id"], cliente=f2)
     assert r2["conversacion_id"] == r1["conversacion_id"]
     enviados = f2.peticiones[0]["messages"]
-    assert [(m["role"], m["content"]) for m in enviados[:2]] == [(g["rol"], g["contenido"]) for g in guardado]
+    sin_corte = lambda c: [{k: v for k, v in b.items() if k != "cache_control"} for b in c]  # el corte de caché no es del contenido
+    assert [(m["role"], sin_corte(m["content"])) for m in enviados[:2]] == [(g["rol"], g["contenido"]) for g in guardado]
+    assert enviados[1]["content"][-1]["cache_control"] == {"type": "ephemeral"}  # el final del historial guardado
     assert enviados[2]["content"][-1] == texto("Dos")
     conn.rollback()
     assert len(filas(conn, "asistente_conversacion")) == 1 and len(filas(conn, "asistente_mensaje")) == 4
@@ -269,7 +271,7 @@ def test_el_paciente_usa_su_modelo_su_tope_de_salida_y_solo_sus_herramientas(mun
     falso = Falso(responde("Tu cita es mañana."))
     conversar(mundo.ana, "¿Cuándo es mi cita?", cliente=falso)
     p = falso.peticiones[0]
-    assert p["model"] == "claude-haiku-5-5" and p["max_tokens"] == 2048 and p["system"] == INSTRUCCIONES["paciente"]
+    assert p["model"] == "claude-haiku-5-5" and p["max_tokens"] == 2048 and p["system"][0]["text"] == INSTRUCCIONES["paciente"]
     assert "fallbacks" not in p and "betas" not in p  # sin reserva en el servidor para ese modelo
     assert [t["name"] for t in p["tools"]] == [h.nombre for h in herramientas_de("paciente")]
     assert "Ana" in p["messages"][0]["content"][0]["text"] and "Pérez" not in p["messages"][0]["content"][0]["text"]
@@ -680,32 +682,19 @@ def test_el_especialista_tambien_conversa_con_sus_herramientas(app, mundo, conn)
     assert c.get(f"{API}/estado").json()["perfil"] == "especialista"
     assert c.post(f"{API}/mensajes", json={"texto": "¿Qué tengo el jueves?"}).json()["respuesta"] == "Tu jueves está libre."
     assert [t["name"] for t in falso.peticiones[0]["tools"]] == [h.nombre for h in herramientas_de("especialista")]
-    assert falso.peticiones[0]["system"] == INSTRUCCIONES["especialista"]
+    assert falso.peticiones[0]["system"][0]["text"] == INSTRUCCIONES["especialista"]
 
 
-def test_d2_ninguna_conexion_de_la_ruta_sigue_abierta_mientras_se_espera_al_modelo(app, mundo, monkeypatch):
-    abiertas = []
-    real = db.psycopg.connect
-
-    def rastrear(*a, **kw):
-        c = real(*a, **kw)
-        abiertas.append(c)
-        return c
-
-    monkeypatch.setattr(db.psycopg, "connect", rastrear)
+def test_d2_ninguna_conexion_de_la_ruta_sigue_tomada_mientras_se_espera_al_modelo(app, mundo):
     vistas = []
-
-    def al_llamar():
-        vistas.append([c.closed for c in abiertas])
-
-    inyectar(app, Falso(llama(usar("servicios")), responde("ok"), al_llamar=al_llamar))
+    inyectar(app, Falso(llama(usar("servicios")), responde("ok"), al_llamar=lambda: vistas.append(db.en_uso_tras_devolver(base))))
     c = entrar(app)
-    del abiertas[:]  # solo importan las conexiones que abre el pedido de mensajes
+    base = db.en_uso()
     r = c.post(f"{API}/mensajes", json={"texto": "Hola"})
     assert r.status_code == 200, r.text
-    assert len(vistas) == 2 and all(len(v) >= 2 for v in vistas)  # se abrieron la de la sesión y la corta del bucle (y la de la herramienta)
-    assert all(all(v) for v in vistas), "una conexión seguía abierta mientras se esperaba al modelo"
-    assert all(x.closed for x in abiertas)  # y al final no queda ninguna
+    assert len(vistas) == 2, vistas  # dos llamadas al modelo
+    assert all(v == base for v in vistas), "una conexión seguía tomada mientras se esperaba al modelo"
+    assert db.en_uso_tras_devolver(base) == base  # y al final no queda ninguna
 
 
 # ------------------------------------------------------------------ visitante del sitio
@@ -727,7 +716,7 @@ def test_visitante_ajustes_modelo_y_solo_sus_herramientas(mundo, vis_on, monkeyp
     falso = Falso(responde("Hola."))
     conversar(Actor.de_visitante(1, VIS), "Hola", cliente=falso, idioma="en")
     p = falso.peticiones[0]
-    assert p["model"] == "claude-haiku-5-5" and p["system"] == INSTRUCCIONES["visitante"]
+    assert p["model"] == "claude-haiku-5-5" and p["system"][0]["text"] == INSTRUCCIONES["visitante"]
     assert [t["name"] for t in p["tools"]] == [h.nombre for h in herramientas_de("visitante")]
     assert "inglés" in p["messages"][0]["content"][0]["text"]
 

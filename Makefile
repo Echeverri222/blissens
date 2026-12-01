@@ -109,6 +109,7 @@ lint:
 
 stop:
 	docker compose stop db
+	-docker compose --profile latencia stop toxiproxy
 
 respaldo: db-up
 	@./scripts/respaldo.sh

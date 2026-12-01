@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from .. import agenda, clock, db, horario, lifecycle, pacientes, permisos, settings, usuarios
 
@@ -70,6 +70,17 @@ def registrar_errores(app: FastAPI) -> None:
             return await request_validation_exception_handler(request, e)
         campos = ", ".join(sorted({".".join(str(p) for p in err["loc"][1:]) or str(err["loc"][0]) for err in e.errors()}))
         return _respuesta(422, "datos_invalidos", f"Revisa los datos enviados ({campos}).")
+
+    @app.exception_handler(db.SIN_CUPO[0])
+    @app.exception_handler(db.SIN_CUPO[1])
+    async def _sin_cupo(request: Request, e: Exception):
+        """Sin conexión libre (pool agotado o cola llena): un 503 rápido y reintentable, no un 500 tras esperar (ADR 0011)."""
+        cabeceras = {"Retry-After": "2"}
+        if en_api(request):
+            r = _respuesta(503, "servicio_ocupado", "Servicio ocupado, intenta de nuevo en unos segundos.")
+            r.headers.update(cabeceras)
+            return r
+        return PlainTextResponse("Servicio ocupado, intenta de nuevo en unos segundos.", status_code=503, headers=cabeceras)
 
     for tipo, (status, codigo) in TRADUCCION.items():
         def _make(status=status, codigo=codigo):

@@ -24,6 +24,7 @@ def crear(admin, nombre_corto: str, nombre: str, zona_horaria: str = "America/Bo
         raise NegocioInvalido("Zona horaria desconocida") from e
     nid = admin.execute("insert into negocio(nombre_corto, nombre, zona_horaria) values (%s,%s,%s) returning id",
                         (nombre_corto, nombre, zona_horaria)).fetchone()["id"]
+    db.olvidar_zonas()
     db.fijar(admin, nid)
     catalog.load(admin)
     config.set_(admin, "direccion", direccion or f"{nombre}, dirección por definir")

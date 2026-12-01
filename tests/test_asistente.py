@@ -754,6 +754,7 @@ def test_d2_cada_llamada_abre_y_cierra_su_propia_conexion(mundo):
 
     from estudia import db
     abiertas = []
+    base = db.en_uso()  # las que sostienen los fixtures
 
     def fabrica(actor):
         c = db.connect(URL, negocio=actor.negocio_id, usuario_id=actor.usuario_id)
@@ -761,7 +762,8 @@ def test_d2_cada_llamada_abre_y_cierra_su_propia_conexion(mundo):
         return c
     for _ in range(2):
         ejecutar(mundo.a_aux, "resumen_dia", {}, conexion=fabrica)
-    assert len(abiertas) == 2 and all(c.closed for c in abiertas)
+        assert db.en_uso_tras_devolver(base) == base  # la conexión de la llamada ya volvió al pool
+    assert len(abiertas) == 2
     assert isinstance(abiertas[0], psycopg.Connection)
     # El error de validación ni siquiera abre una conexión.
     assert codigo(ejecutar(mundo.a_aux, "resumen_dia", {"x": 1}, conexion=fabrica)) == "datos_invalidos" and len(abiertas) == 2
