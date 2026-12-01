@@ -14,6 +14,7 @@ y los accesos de auditoría de las herramientas. Úsalo solo con la base local d
 import argparse
 import statistics
 import sys
+from urllib.parse import urlparse
 
 from estudia import config, db, logs, settings
 from estudia.asistente import conversacion
@@ -44,6 +45,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if a.url:
         settings.DATABASE_URL = a.url
+    host = urlparse(settings.DATABASE_URL).hostname  # escribe conversaciones y auditoría: nunca contra una base remota
+    if host not in ("127.0.0.1", "localhost"):
+        print(f"Se niega a escribir en una base que no es local (host: {host}). Usa 127.0.0.1 o localhost.", file=sys.stderr)
+        return 1
     conn = db.connect(negocio=None)
     try:
         negocio_id = db.negocio_id_de(conn, settings.NEGOCIO_POR_DEFECTO)

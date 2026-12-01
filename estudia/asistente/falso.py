@@ -4,7 +4,8 @@
 
 Qué hace:
 - Espera `ASISTENTE_FALSO_DEMORA_MS` (por defecto 4000) como lo haría un modelo real y respeta `timeout`: si la demora lo
-  supera, espera el `timeout` y lanza `TimeoutError`, que el bucle trata como un fallo de la API.
+  supera, espera el `timeout` y lanza `TimeoutError`, que el bucle cuenta como tiempo agotado (resultado `fallo:tiempo`) y
+  responde con la frase fija del perfil.
 - Responde con un texto fijo que dice que es el modelo falso. Si el último texto de la persona menciona «agenda» llama
   primero a `agenda` (hoy) y, con el resultado, responde; si menciona «busca» o «paciente», lo mismo con `buscar_pacientes`.
   Solo llama herramientas que vengan en la petición. Nunca repite lo que escribió la persona.

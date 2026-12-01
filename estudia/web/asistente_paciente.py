@@ -163,7 +163,7 @@ def asistente(request: Request, token: str, c: str = "", aviso: str = "", conn=D
     conversacion_id, mensajes = _entero(c), []
     if conversacion_id is not None:
         try:
-            mensajes = _vista(modelo.leer(actor, conversacion_id)["mensajes"], token, solo_ultima=True)
+            mensajes = _vista(modelo.leer(actor, conversacion_id, conexion=conn)["mensajes"], token, solo_ultima=True)
         except modelo.ConversacionNoExiste:
             conversacion_id = None
     return _pagina(request, token, p, "chat", mensajes=mensajes, conversacion_id=conversacion_id, aviso=aviso,

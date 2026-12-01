@@ -11,6 +11,8 @@ os.environ["ANTHROPIC_API_KEY"] = ""
 os.environ["ASISTENTE_PROVEEDOR"] = "anthropic"
 os.environ["ASISTENTE_MODELO"] = "claude-opus-5-5"  # las pruebas no dependen del modelo que cada quien tenga en .env
 os.environ["ASISTENTE_MODELO_PACIENTE"] = ""
+os.environ.setdefault("DB_DETECTAR_ANIDADAS", "1")  # una toma anidada del pool (ADR 0011) rompe la prueba en vez de bloquear el servidor
+os.environ["DB_POOL_MAX"] = "12"  # las pruebas sostienen varias conexiones a la vez (fixtures + app)
 os.environ["DATABASE_URL"] = os.environ.get(
     "TEST_DATABASE_URL", "postgresql://estudia_app:estudia_app@127.0.0.1:5433/estudia_test")
 os.environ["DATABASE_URL_ADMIN"] = os.environ.get(
@@ -57,6 +59,7 @@ def vaciar():
     a.execute("update negocio set nombre='Blissens Odontología', zona_horaria='America/Bogota', activo=true where id=1")
     a.commit()
     a.close()
+    db.olvidar_zonas()  # los ids de negocio se reinician: la zona en memoria ya no vale
 
 
 @pytest.fixture

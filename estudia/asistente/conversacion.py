@@ -3,8 +3,9 @@
     conversar(actor, texto, conversacion_id=None, *, cliente=None) -> {"conversacion_id", "respuesta", "propuestas"}
 
 Reglas que este módulo hace cumplir:
-- Nunca se mantiene una conexión abierta mientras se espera al modelo (D2): antes de llamarlo se abre una conexión corta para
-  comprobar límites y leer el historial, y se cierra; al terminar se abre otra para guardar. Cada herramienta abre la suya.
+- Nunca se mantiene una conexión retenida mientras se espera al modelo (D2): antes de llamarlo se toma UNA conexión del pool para
+  comprobar límites, leer el historial y correr la precarga, y se devuelve; al terminar se toma otra para guardar. Cada herramienta
+  que el modelo pida toma la suya.
 - Un mensaje se guarda completo o no se guarda (D3): un rechazo, un corte por `max_tokens`, un error de la API o pasar de 45 s
   devuelven la respuesta fija y no dejan ni medio turno. Sí dejan una fila `fallo` sin contenido, con los tokens gastados: un
   intento fallido cuenta para el tope diario y el presupuesto, o provocar fallos sería una forma de gastar sin límite.
@@ -17,6 +18,7 @@ Reglas que este módulo hace cumplir:
   y cuenta las `conexiones` y `consultas` a la base de ese mensaje (`db.medir`): solo números, para medir la latencia.
 """
 import json
+import logging
 import re
 import time
 from collections.abc import Callable
@@ -24,6 +26,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from datetime import time as hora
+
+import psycopg
 
 from .. import clock, config, db, familia, fmt, logs, settings
 from .actor import Actor
@@ -109,9 +113,22 @@ def _ajustes(actor: Actor) -> Ajustes:
         raise ValueError(f"El perfil {actor.perfil} no conversa con el modelo")
     return AJUSTES[actor.perfil]
 
+log = logging.getLogger(__name__)
 
-def _conexion(actor: Actor):
-    return db.connect(negocio=actor.negocio_id, usuario_id=actor.usuario_id)
+
+def _conexion(actor: Actor, espera_s: float | None = None):
+    """`espera_s`: lo máximo que espera un cupo del pool agotado; dentro de un mensaje es lo que queda de `TIEMPO_MAXIMO_S`."""
+    return db.connect(negocio=actor.negocio_id, usuario_id=actor.usuario_id, espera_s=espera_s)
+
+
+_ESPERA_MIN_S = 1.0  # aunque el tiempo del mensaje se agote, guardar lo ya hecho espera al menos esto por un cupo
+_ESPERA_LECTURA_S = 3.0  # `estado` y `leer` (peticiones cortas del panel): sin cupo en esto, mejor un 503 que colgar al usuario 15 s
+_ESPERA_FALLO_S = 2.0  # anotar un fallo es lo último que se hace: si no hay cupo enseguida, la respuesta fija sale sin anotarlo
+
+
+def _resta(limite: float) -> float:
+    """Lo que queda de `TIEMPO_MAXIMO_S` (con un piso) para esperar un cupo del pool: esa espera también cuenta para el límite."""
+    return max(_ESPERA_MIN_S, limite - time.monotonic())
 
 
 def _hogar(conn, actor: Actor) -> list[int] | None:
@@ -126,8 +143,8 @@ def _dueno(actor: Actor) -> tuple[str, int | str]:
     return ("c.paciente_id=%s", actor.paciente_id) if actor.perfil == "paciente" else ("c.usuario_id=%s", actor.usuario_id)
 
 
-def _inicio_del_dia(conn) -> datetime:
-    ahora = clock.now(conn)
+def _inicio_del_dia(conn, ahora: datetime | None = None) -> datetime:
+    ahora = ahora or clock.now(conn)
     return datetime.combine(ahora.date(), hora.min, tzinfo=ahora.tzinfo)
 
 
@@ -136,22 +153,22 @@ def _inicio_del_dia(conn) -> datetime:
 CUENTA_HOY = "((m.rol='user' and m.contenido->0->>'type'='text') or m.rol='fallo')"
 
 
-def _mensajes_hoy(conn, actor: Actor, hogar: list[int] | None) -> int:
+def _mensajes_hoy(conn, actor: Actor, hogar: list[int] | None, desde: datetime | None = None) -> int:
     cond, valor = ("c.paciente_id = any(%s)", hogar) if actor.perfil == "paciente" else _dueno(actor)
     return conn.execute(
         f"select count(*) n from asistente_mensaje m join asistente_conversacion c on c.id=m.conversacion_id "
-        f"where {cond} and {CUENTA_HOY} and m.creado_en >= %s", (valor, _inicio_del_dia(conn))).fetchone()["n"]
+        f"where {cond} and {CUENTA_HOY} and m.creado_en >= %s", (valor, desde or _inicio_del_dia(conn))).fetchone()["n"]
 
 
-def _tokens_hoy(conn, perfil: str | None = None) -> int:
+def _tokens_hoy(conn, perfil: str | None = None, desde: datetime | None = None) -> int:
     """Los tokens de hoy del negocio; con `perfil`, solo los de las conversaciones de ese perfil."""
     if perfil:
         return conn.execute(
             "select coalesce(sum(m.tokens_entrada + m.tokens_salida), 0)::bigint n from asistente_mensaje m "
             "join asistente_conversacion c on c.id=m.conversacion_id where c.perfil=%s and m.creado_en >= %s",
-            (perfil, _inicio_del_dia(conn))).fetchone()["n"]
+            (perfil, desde or _inicio_del_dia(conn))).fetchone()["n"]
     return conn.execute("select coalesce(sum(tokens_entrada + tokens_salida), 0)::bigint n from asistente_mensaje where creado_en >= %s",
-                        (_inicio_del_dia(conn),)).fetchone()["n"]
+                        (desde or _inicio_del_dia(conn),)).fetchone()["n"]
 
 
 def _encendido(conn, actor: Actor) -> bool:
@@ -161,7 +178,7 @@ def _encendido(conn, actor: Actor) -> bool:
 def estado(actor: Actor) -> dict:
     """`{disponible, perfil, mensajes_restantes, nombre, negocio}`. Abre y cierra su propia conexión."""
     aj = _ajustes(actor)
-    conn = _conexion(actor)
+    conn = _conexion(actor, _ESPERA_LECTURA_S)  # `SIN_CUPO` sube y la web lo responde 503
     try:
         tope = int(config.get(conn, aj.clave_dia))
         return {"disponible": _encendido(conn, actor), "perfil": actor.perfil,
@@ -184,8 +201,8 @@ def _turnos(conn, actor: Actor, conversacion_id: int) -> list[dict]:
                         (conversacion_id,)).fetchall()
 
 
-def _guardar(actor: Actor, conversacion_id: int | None, turnos: list[tuple]) -> int:
-    conn = _conexion(actor)
+def _guardar(actor: Actor, conversacion_id: int | None, turnos: list[tuple], espera_s: float | None = None) -> int:
+    conn = _conexion(actor, espera_s)
     try:
         ahora = clock.now(conn)
         if conversacion_id is None:
@@ -209,7 +226,7 @@ def _anotar_fallo(actor: Actor, conversacion_id: int | None, tokens_entrada: int
     """Un intento fallido no deja turno, pero cuenta: una fila `fallo` sin contenido con los tokens que gastó. Sin conversación
     previa abre una que solo lleva esa fila (nadie recibe su id). Si ni esto se puede guardar, la respuesta fija sale igual."""
     try:
-        _guardar(actor, conversacion_id, [("fallo", [], tokens_entrada, tokens_salida)])
+        _guardar(actor, conversacion_id, [("fallo", [], tokens_entrada, tokens_salida)], espera_s=_ESPERA_FALLO_S)
     except Exception as e:
         logs.evento(evento="asistente", perfil=actor.perfil, negocio=actor.negocio_id, resultado=f"fallo_sin_anotar:{type(e).__name__}")
 
@@ -232,17 +249,19 @@ def _texto_de(contenido: list[dict]) -> str:
     return "".join(b["text"] for b in contenido if b.get("type") == "text").strip()
 
 
-def leer(actor: Actor, conversacion_id: int) -> dict:
+def leer(actor: Actor, conversacion_id: int, *, conexion=None) -> dict:
     """Una conversación propia para mostrarla de nuevo: cada turno con su texto y, en la respuesta, sus propuestas.
 
-    `ConversacionNoExiste` si el id no existe o no es de este actor (da igual cuál de los dos).
+    `ConversacionNoExiste` si el id no existe o no es de este actor (da igual cuál de los dos). `conexion`: la del actor que
+    quien llama ya tiene abierta (se presta y NO se cierra); pedir otra mientras se retiene una bloquea el pool (ADR 0011).
     """
     _ajustes(actor)
-    conn = _conexion(actor)
+    conn = conexion or _conexion(actor, _ESPERA_LECTURA_S)
     try:
         filas = _turnos(conn, actor, conversacion_id)
     finally:
-        conn.close()
+        if conexion is None:
+            conn.close()
     mensajes, pendientes = [], []
     for f in filas:
         c = f["contenido"]
@@ -304,12 +323,35 @@ def id_del_modelo(modelo: str) -> str:
 _CLIENTE = None
 
 
-def _peticion(actor: Actor, aj: Ajustes, mensajes: list[dict]) -> dict:
-    """La petición a `client.beta.messages.create`. El sistema y las herramientas son fijos por perfil, así que se cachean:
-    `cache_control` en la raíz marca el último bloque cacheable (el historial crece sin cambiar lo anterior)."""
+_SIN_CACHE = ("thinking", "redacted_thinking")  # estos bloques no admiten `cache_control`
+_MARCA = {"type": "ephemeral"}
+
+
+def _con_corte(mensajes: list[dict], n: int) -> list[dict]:
+    """Copia de `mensajes` con un `cache_control` en el último bloque del mensaje `n - 1` (el final del historial guardado, antes
+    del <precargado> y del texto del mensaje actual, que cambian cada vez). No toca los originales. Sin historial, no hace nada."""
+    if n <= 0 or n > len(mensajes):
+        return mensajes
+    contenido = mensajes[n - 1]["content"]
+    bloques = [{"type": "text", "text": contenido}] if isinstance(contenido, str) else list(contenido)
+    i = next((i for i in range(len(bloques) - 1, -1, -1) if bloques[i].get("type") not in _SIN_CACHE), None)
+    if i is None:
+        return mensajes
+    bloques[i] = {**bloques[i], "cache_control": _MARCA}
+    return mensajes[:n - 1] + [{**mensajes[n - 1], "content": bloques}] + mensajes[n:]
+
+
+def _peticion(actor: Actor, aj: Ajustes, mensajes: list[dict], n_historial: int = 0) -> dict:
+    """La petición a `client.beta.messages.create`. El orden del prefijo es herramientas, sistema, mensajes, y hay tres puntos de caché:
+    1. En el último bloque del sistema (cubre herramientas + sistema): es fijo por perfil, así que lo leen todos los mensajes y
+       conversaciones. Nada volátil va antes: la fecha y la hora (<contexto>) viajan en el mensaje del usuario, no en el sistema.
+    2. En el final del historial guardado (`n_historial` mensajes): el siguiente mensaje lee los turnos anteriores. El <precargado>
+       y el texto actual quedan después, porque cambian cada vez (y el historial no guarda el <precargado>).
+    3. `cache_control` en la raíz: el último bloque, para las vueltas de herramientas dentro de un mismo mensaje."""
     modelo = aj.modelo()
-    p = {"model": id_del_modelo(modelo), "max_tokens": aj.max_tokens, "system": INSTRUCCIONES[actor.perfil],
-         "tools": definiciones_api(actor.perfil), "messages": mensajes, "cache_control": {"type": "ephemeral"},
+    sistema = [{"type": "text", "text": INSTRUCCIONES[actor.perfil], "cache_control": _MARCA}]
+    p = {"model": id_del_modelo(modelo), "max_tokens": aj.max_tokens, "system": sistema,
+         "tools": definiciones_api(actor.perfil), "messages": _con_corte(mensajes, n_historial), "cache_control": _MARCA,
          "output_config": {"effort": aj.esfuerzo}}
     # El razonamiento siempre va activo en estos modelos (se omite `thinking`); no se envían `temperature`, `tool_choice` forzado
     # ni un turno del asistente al final (prefill): los rechazan.
@@ -331,7 +373,7 @@ def _llamar(ejecutor: ThreadPoolExecutor, cliente, limite: float, peticion: dict
         raise _Fallo(f"api:{type(e).__name__}") from None
 
 
-def _contexto(conn, actor: Actor, idioma: str | None = None) -> str:
+def _contexto(conn, actor: Actor, idioma: str | None = None, ahora: datetime | None = None) -> str:
     negocio = conn.execute("select nombre from negocio where id=%s", (actor.negocio_id,)).fetchone()["nombre"]
     if actor.perfil == "paciente":
         persona = familia.primer_nombre(conn.execute("select nombres from paciente where id=%s", (actor.paciente_id,)).fetchone())
@@ -339,7 +381,7 @@ def _contexto(conn, actor: Actor, idioma: str | None = None) -> str:
         persona = "visitante del sitio web"
     else:
         persona = familia.primer_nombre(actor.usuario.get("nombre"))
-    ahora = clock.now(conn)
+    ahora = ahora or clock.now(conn)
     return contexto(negocio, persona, f"{fmt.DIAS[ahora.weekday()]} {ahora:%Y-%m-%d %H:%M} (hora del negocio)", idioma, NOMBRE)
 
 
@@ -365,14 +407,25 @@ def precarga(actor: Actor, hoy: date, *, conexion=None, vistos: list | None = No
     """El bloque <precargado> del mensaje actual; vacío si el perfil no tiene o todo falló. Con `vistos`, deja ahí cada salida
     (de ahí salen los enlaces a pacientes de la respuesta)."""
     partes = []
+    prestada = isinstance(conexion, psycopg.Connection)
     for nombre, args in _precarga_de(actor.perfil, hoy):
-        salida = ejecutar(actor, nombre, args, conexion=conexion)
+        # Con una conexión prestada, las herramientas de solo lectura comparten UNA transacción (sin BEGIN ni COMMIT por cada una).
+        salida = ejecutar(actor, nombre, args, conexion=conexion, lote=prestada)
         if "error" in salida:
             continue  # sin ese dato el modelo llama la herramienta si la necesita
         if vistos is not None:
             vistos.append(salida)
         etiqueta = f"{nombre} (hoy)" if nombre == "agenda" else nombre
         partes.append(f"{etiqueta}: {json.dumps(salida, ensure_ascii=False, separators=(',', ':'), default=str)}")
+    if prestada:
+        try:
+            conexion.commit()
+            conexion.read_only = None
+        except Exception:  # la conexión se rompió a mitad: sin <precargado> el modelo llama las herramientas que necesite
+            log.warning("La conexión de la precarga falló al confirmar; se sigue sin <precargado>.", exc_info=True)
+            if vistos is not None:
+                vistos.clear()
+            return ""
     if not partes:
         return ""
     return "<precargado>\n" + "\n".join(partes) + "\n</precargado>"
@@ -445,39 +498,53 @@ def _conversar(actor: Actor, texto: str, conversacion_id: int | None, cliente, i
         fases.inicio = _ms(inicio)
         return _terminar(actor, [], 0, 0, inicio, motivo, _respuesta(actor, motivo, conversacion_id, idioma or "es"), None, fases)
 
-    # 1. Conexión corta: interruptor, límites, historial y contexto. Se cierra antes de llamar al modelo.
-    conn = _conexion(actor)
+    # 1. Conexión corta: interruptor, límites, historial y contexto. Se cierra antes de llamar al modelo. Sin cupo (pool agotado o
+    # cola llena) sale la respuesta fija dentro del límite en vez de un 500 sin registro (D3); la espera no pasa de lo que queda.
     try:
-        if not config.get(conn, INTERRUPTOR[actor.perfil]):
+        conn = _conexion(actor, min(_resta(limite), settings.DB_POOL_ESPERA_S))
+    except db.SIN_CUPO:
+        fases.inicio = _ms(inicio)
+        return _terminar(actor, [], 0, 0, inicio, "fallo:pool", _respuesta(actor, "fallo", conversacion_id, idioma or "es"), None, fases)
+    try:
+        claves = [INTERRUPTOR[actor.perfil], "asistente_tokens_dia", aj.clave_dia]
+        if actor.perfil in PRESUPUESTO_PROPIO:
+            claves.append(PRESUPUESTO_PROPIO[actor.perfil])
+        cfg = config.get_varios(conn, *claves)  # una sola consulta en vez de una por clave
+        if not cfg[INTERRUPTOR[actor.perfil]]:
             raise AsistenteApagado()
+        ahora = clock.now(conn)
+        desde = _inicio_del_dia(conn, ahora)
         hogar = _hogar(conn, actor)
         historial = [{"role": f["rol"], "content": _reenviable(f["contenido"]) if f["rol"] == "assistant" else f["contenido"]}
                      for f in (_turnos(conn, actor, conversacion_id) if conversacion_id is not None else [])]
-        if _tokens_hoy(conn) >= int(config.get(conn, "asistente_tokens_dia")) or (
+        if _tokens_hoy(conn, desde=desde) >= int(cfg["asistente_tokens_dia"]) or (
                 actor.perfil in PRESUPUESTO_PROPIO
-                and _tokens_hoy(conn, actor.perfil) >= int(config.get(conn, PRESUPUESTO_PROPIO[actor.perfil]))):
+                and _tokens_hoy(conn, actor.perfil, desde) >= int(cfg[PRESUPUESTO_PROPIO[actor.perfil]])):
             return corte("no_disponible")
-        if _mensajes_hoy(conn, actor, hogar) >= int(config.get(conn, aj.clave_dia)):
+        if _mensajes_hoy(conn, actor, hogar, desde) >= int(cfg[aj.clave_dia]):
             return corte("limite")
         if aj.mensajes_por_conversacion is not None and conversacion_id is not None:
             humanos = sum(1 for f in historial if f["role"] == "user" and f["content"][0].get("type") == "text")
             if humanos >= aj.mensajes_por_conversacion:
                 return corte("limite")
-        marco = _contexto(conn, actor, idioma)
-        hoy = clock.now(conn).date()
+        marco = _contexto(conn, actor, idioma, ahora)
+        hoy = ahora.date()
+        fases.inicio = _ms(inicio)
+        # La precarga reusa esta misma conexión (una por mensaje, no una por herramienta) y se suelta justo después, antes de
+        # esperar al modelo (D2).
+        conn.commit()
+        t0 = time.monotonic()
+        vistos: list = []
+        precargado = precarga(actor, hoy, conexion=conn, vistos=vistos)
+        fases.precarga = _ms(t0)
     finally:
         conn.close()
-        fases.inicio = _ms(inicio)
 
     # 2. El bucle, sin conexión abierta. El texto de un visitante pierde sus datos personales antes de ir al modelo o a la base.
     if actor.perfil == "visitante":
         texto = omitir_datos_personales(texto)
     cliente = cliente or cliente_de_la_api()
     entrada = [{"type": "text", "text": marco}, {"type": "text", "text": texto}]
-    vistos: list = []
-    t0 = time.monotonic()
-    precargado = precarga(actor, hoy, vistos=vistos)
-    fases.precarga = _ms(t0)
     envio = [entrada[0], {"type": "text", "text": precargado}, entrada[1]] if precargado else entrada
     mensajes = historial + [{"role": "user", "content": envio}]
     nuevos: list[tuple] = [("user", entrada, 0, 0)]
@@ -491,7 +558,7 @@ def _conversar(actor: Actor, texto: str, conversacion_id: int | None, cliente, i
             while True:
                 t0 = time.monotonic()
                 try:
-                    r = _llamar(ejecutor, cliente, limite, _peticion(actor, aj, mensajes))
+                    r = _llamar(ejecutor, cliente, limite, _peticion(actor, aj, mensajes, len(historial)))
                 finally:
                     fases.modelo.append(_ms(t0))
                 u = r.usage
@@ -517,24 +584,36 @@ def _conversar(actor: Actor, texto: str, conversacion_id: int | None, cliente, i
                     raise _Fallo("herramientas")
                 resultados = []
                 t0 = time.monotonic()
+                conn_h = None
                 try:  # el tiempo cuenta aunque se corte a mitad: justo esos casos son los que hay que medir
                     for b in llamadas:
                         if time.monotonic() >= limite:
                             raise _Fallo("tiempo")
                         usadas.append(b["name"])
-                        salida = ejecutar(actor, b["name"], b.get("input") if isinstance(b.get("input"), dict) else {})
+                        if conn_h is None:
+                            try:  # UNA conexión para todas las herramientas de esta ronda (no una por cada una)
+                                conn_h = _conexion(actor, _resta(limite))
+                            except db.SIN_CUPO:  # sin cupo en lo que queda del tiempo del mensaje
+                                raise _Fallo("tiempo") from None
+                        salida = ejecutar(actor, b["name"], b.get("input") if isinstance(b.get("input"), dict) else {},
+                                          conexion=conn_h)
+                        if conn_h.broken:  # una herramienta rompió la conexión: la siguiente toma otra en vez de fallar también
+                            conn_h.close()
+                            conn_h = None
                         vistos.append(salida)
                         resultados.append({"type": "tool_result", "tool_use_id": b["id"],
                                            "content": json.dumps(salida, ensure_ascii=False),
                                            **({"is_error": True} if "error" in salida else {})})
                 finally:
+                    if conn_h is not None:
+                        conn_h.close()  # se devuelve antes de volver a esperar al modelo (D2)
                     fases.herramientas += _ms(t0)
                 nuevos.append(("user", resultados, 0, 0))
                 mensajes.append({"role": "user", "content": resultados})
                 propuestas += _propuestas_de(resultados)
             t0 = time.monotonic()
             try:
-                id_guardado = _guardar(actor, conversacion_id, nuevos)
+                id_guardado = _guardar(actor, conversacion_id, nuevos, _resta(limite))
             finally:
                 fases.guardar = _ms(t0)
         except _Fallo as f:

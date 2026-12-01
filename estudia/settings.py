@@ -24,6 +24,14 @@ ENTORNO = os.environ.get("ENTORNO", "local")
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://estudia_app:estudia_app@127.0.0.1:5433/estudia")
 DATABASE_URL_ADMIN = os.environ.get("DATABASE_URL_ADMIN", "postgresql://estudia:estudia@127.0.0.1:5433/estudia")
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "postgresql://estudia_app:estudia_app@127.0.0.1:5433/estudia_test")
+# Pool de conexiones del rol de aplicación (estudia/db.py). Pequeño: el intermediario de Supabase en modo sesión (plan gratuito)
+# admite pocas conexiones en total, y la web y el trabajador comparten ese tope.
+DB_POOL_MIN = int(os.environ.get("DB_POOL_MIN", "1"))
+DB_POOL_MAX = int(os.environ.get("DB_POOL_MAX", "4"))
+DB_POOL_ESPERA_S = float(os.environ.get("DB_POOL_ESPERA_S", "15"))
+# Peticiones que pueden esperar un cupo a la vez; la siguiente falla al instante (503). Cada una ocupa un hilo del servidor (AnyIO
+# tiene 40) y las que ya tienen conexión necesitan otro para correr su endpoint: la cola debe dejar hilos libres (ADR 0011). 0 = sin tope.
+DB_POOL_COLA = int(os.environ.get("DB_POOL_COLA", "24"))
 BASE_URL = os.environ.get("BASE_URL", "http://localhost:8000")
 # Número de WhatsApp del sitio público (la landing no toca la base); None = sin enlace.
 WHATSAPP_PUBLICO = os.environ.get("WHATSAPP_PUBLICO") or None
@@ -46,7 +54,15 @@ ASISTENTE_MODELO_VISITANTE = os.environ.get("ASISTENTE_MODELO_VISITANTE", "") or
 # AWS_REGION y las credenciales de AWS: AWS_BEARER_TOKEN_BEDROCK, o el perfil o las variables de siempre).
 ASISTENTE_PROVEEDOR = os.environ.get("ASISTENTE_PROVEEDOR", "anthropic").strip().lower()
 # `falso`: un modelo de mentira para medir la latencia en local, sin red ni clave (estudia/asistente/falso.py). Nunca en producción.
-ASISTENTE_FALSO_DEMORA_MS = int(os.environ.get("ASISTENTE_FALSO_DEMORA_MS", "4000"))
+def _entero_o(nombre: str, defecto: int) -> int:
+    """Un entero del entorno; vacío o inválido da el valor por defecto (un `.env` mal escrito no debe tumbar la importación)."""
+    try:
+        return int(os.environ.get(nombre, "").strip())
+    except ValueError:
+        return defecto
+
+
+ASISTENTE_FALSO_DEMORA_MS = _entero_o("ASISTENTE_FALSO_DEMORA_MS", 4000)
 AWS_REGION = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION", "")
 
 

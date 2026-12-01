@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from itsdangerous.timed import TimestampSigner
 
-from estudia import agenda, config, db, familia, links
+from estudia import agenda, config, db, familia, links, settings
 from estudia.asistente.instrucciones import RESPUESTAS
 from estudia.web import asistente_paciente as ap
 from estudia.web.app import crear_app
@@ -312,25 +312,40 @@ def test_el_limite_por_ip_es_una_segunda_linea(mundo, app, cliente, monkeypatch)
     assert r.status_code == 429 and LIMITE in r.text and len(falso.peticiones) == 1
 
 
-def test_d2_ninguna_conexion_de_la_ruta_sigue_abierta_mientras_se_espera_al_modelo(mundo, app, cliente, monkeypatch):
+def test_d2_ninguna_conexion_de_la_ruta_sigue_tomada_mientras_se_espera_al_modelo(mundo, app, cliente):
     consentir(cliente, mundo.t_ana)
-    abiertas = []
-    real = db.psycopg.connect
-
-    def rastrear(*a, **kw):
-        c = real(*a, **kw)
-        abiertas.append(c)
-        return c
-
-    monkeypatch.setattr(db.psycopg, "connect", rastrear)
+    base = db.en_uso()  # las que sostienen los fixtures de la prueba
     vistas = []
-    inyectar(app, Falso(llama(usar("servicios")), responde("ok"), al_llamar=lambda: vistas.append([c.closed for c in abiertas])))
-    del abiertas[:]
+    inyectar(app, Falso(llama(usar("servicios")), responde("ok"), al_llamar=lambda: vistas.append(db.en_uso_tras_devolver(base))))
     r = escribir(cliente, mundo.t_ana, "Hola")
     assert r.status_code == 200 and "ok" in r.text
-    assert len(vistas) == 2 and all(len(v) >= 2 for v in vistas)  # se abrieron la del enlace y la corta del bucle
-    assert all(all(v) for v in vistas), "una conexión seguía abierta mientras se esperaba al modelo"
-    assert all(x.closed for x in abiertas)
+    assert len(vistas) == 2
+    assert all(v == base for v in vistas), "una conexión seguía tomada mientras se esperaba al modelo"
+    assert db.en_uso_tras_devolver(base) == base
+
+
+def test_abrir_una_conversacion_no_pide_una_segunda_conexion_con_un_pool_de_una(mundo, app, cliente, monkeypatch):
+    """Regresión (ADR 0011): `GET /p/<token>/asistente?c=` retenía la conexión del enlace y pedía otra para leer la conversación;
+    con varias peticiones a la vez cada una retenía un cupo esperando otro y el pool se bloqueaba. Con un pool de UNA conexión
+    física (otra URL, o la de los fixtures ocuparía el cupo) la petición debe salir bien y sin esperar."""
+    consentir(cliente, mundo.t_ana)
+    inyectar(app, Falso(responde("Hola de nuevo.")))
+    conv = conversacion_de(escribir(cliente, mundo.t_ana, "Hola"))
+    base = settings.DATABASE_URL
+    url = base + ("&" if "?" in base else "?") + "application_name=pool_de_una_asistente"
+    monkeypatch.setattr(db.settings, "DATABASE_URL", url)
+    monkeypatch.setattr(db.settings, "DB_POOL_MIN", 1)
+    monkeypatch.setattr(db.settings, "DB_POOL_MAX", 1)
+    monkeypatch.setattr(db.settings, "DB_POOL_ESPERA_S", 2.0)
+    try:
+        inicio = time.monotonic()
+        r = cliente.get(f"/p/{mundo.t_ana}/asistente?c={conv}")
+        assert r.status_code == 200 and "Hola de nuevo." in r.text
+        assert time.monotonic() - inicio < 1.5, "esperó un cupo del pool: pidió una segunda conexión"
+    finally:
+        p = db._pools.pop(url, None)
+        if p is not None:
+            p.close()
 
 
 # ------------------------------------------------------------------ cada quien ve solo lo suyo
